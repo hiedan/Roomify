@@ -1,11 +1,14 @@
 const { z } = require('zod');
 const { query } = require('../db');
 const AppError = require('../utils/AppError');
+const { isDatabaseId } = require('../utils/databaseId');
 const provinces = require('../../../shared/vietnam-administrative-units.json');
 const provinceByCode = new Map(provinces.map(province => [province.code, province]));
 
 const PAGE_SIZE = 12;
-const searchQuerySchema = z.object({
+const MAP_MAX_RESULTS = 200;
+
+const filterFieldsShape = {
   keyword: z.string().max(200).optional(),
   district: z.string().trim().min(1).max(100).optional(),
   provinceCode: z.string().regex(/^\d{2}$/).optional(),
@@ -19,8 +22,9 @@ const searchQuerySchema = z.object({
     z.array(z.coerce.number().int().min(1).max(2147483647))
       .transform(ids => [...new Set(ids)])
   ),
-  page: z.coerce.number().int().min(1).max(100000).default(1),
-}).strict().superRefine(({ minAreaM2, maxAreaM2, provinceCode, wardCode }, context) => {
+};
+
+function refineFilterCriteria({ minAreaM2, maxAreaM2, provinceCode, wardCode }, context) {
   if (minAreaM2 !== undefined && maxAreaM2 !== undefined && minAreaM2 > maxAreaM2) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -31,7 +35,16 @@ const searchQuerySchema = z.object({
   if (wardCode && !provinceCode) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['provinceCode'], message: 'Province is required for a ward' });
   }
-});
+}
+
+const searchQuerySchema = z.object({
+  ...filterFieldsShape,
+  page: z.coerce.number().int().min(1).max(100000).default(1),
+}).strict().superRefine(refineFilterCriteria);
+
+const mapQuerySchema = z.object({
+  ...filterFieldsShape,
+}).strict().superRefine(refineFilterCriteria);
 const listingIdSchema = z.string().regex(/^[1-9]\d{0,18}$/)
   .refine(id => /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n);
 
@@ -83,8 +96,26 @@ async function getListingFilterOptions() {
   };
 }
 
-async function searchListings(input) {
-  const parsed = searchQuerySchema.parse(input);
+function mapListingPin(row) {
+  return {
+    id: String(row.id),
+    title: row.title,
+    price: Number(row.price),
+    areaM2: Number(row.area_m2),
+    address: row.address,
+    district: row.district,
+    provinceCode: row.province_code || null,
+    wardCode: row.ward_code || null,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    roomType: row.room_type_code
+      ? { code: row.room_type_code, name: row.room_type_name }
+      : null,
+    coverImageUrl: row.cover_image_url || null,
+  };
+}
+
+async function buildApprovedFilterClause(parsed) {
   const keyword = normalizeKeyword(parsed.keyword);
   const province = parsed.provinceCode && provinceByCode.get(parsed.provinceCode);
   if (parsed.provinceCode && !province) {
@@ -174,7 +205,12 @@ async function searchListings(input) {
       HAVING COUNT(DISTINCT la.amenity_id) = ${requiredAmenitiesParameter}
     )`);
   }
-  const where = conditions.join(' AND ');
+  return { where: conditions.join(' AND '), params };
+}
+
+async function searchListings(input) {
+  const parsed = searchQuerySchema.parse(input);
+  const { where, params } = await buildApprovedFilterClause(parsed);
 
   const count = await query(`SELECT COUNT(*) AS total
     FROM listings l
@@ -210,6 +246,48 @@ async function searchListings(input) {
   return {
     listings: results.rows.map(publicListing),
     pagination: { page: parsed.page, limit: PAGE_SIZE, total },
+  };
+}
+
+async function searchMapListings(input) {
+  const parsed = mapQuerySchema.parse(input);
+  const { where, params } = await buildApprovedFilterClause(parsed);
+
+  const [count, results] = await Promise.all([
+    query(
+      `SELECT COUNT(*) AS total
+        FROM listings l
+        LEFT JOIN room_types rt ON rt.id = l.room_type_id
+        WHERE ${where}`,
+      params
+    ),
+    query(
+      `SELECT l.id, l.title, l.price, l.area_m2, l.address, l.district,
+          l.province_code, l.ward_code, l.lat, l.lng,
+          rt.code AS room_type_code, rt.name AS room_type_name,
+          (SELECT image.url
+            FROM listing_images image
+            WHERE image.listing_id = l.id
+            ORDER BY image.is_cover DESC, image.sort_order ASC, image.id ASC
+            LIMIT 1) AS cover_image_url
+        FROM listings l
+        LEFT JOIN room_types rt ON rt.id = l.room_type_id
+        WHERE ${where}
+        ORDER BY l.created_at DESC, l.id DESC
+        LIMIT $${params.length + 1}`,
+      [...params, MAP_MAX_RESULTS]
+    ),
+  ]);
+
+  if (!count.rows[0]) throw new Error('Map listing count query returned no result');
+  const total = Number(count.rows[0].total);
+  if (!Number.isSafeInteger(total) || total < 0) throw new Error('Map listing count is invalid');
+
+  return {
+    listings: results.rows.map(mapListingPin),
+    total,
+    limit: MAP_MAX_RESULTS,
+    truncated: total > MAP_MAX_RESULTS,
   };
 }
 
@@ -263,4 +341,37 @@ async function getApprovedListingById(input) {
   };
 }
 
-module.exports = { getListingFilterOptions, searchListings, getApprovedListingById };
+async function getApprovedListingContact(input) {
+  if (!isDatabaseId(input)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'A valid listing ID is required');
+  }
+  const result = await query(
+    `SELECT l.id AS listing_id, u.full_name, u.phone, u.email
+      FROM listings l
+      INNER JOIN users u ON u.id = l.owner_id
+      WHERE l.id = $1 AND l.status = 'approved'
+      LIMIT 1`,
+    [input]
+  );
+  const row = result.rows[0];
+  if (!row) {
+    throw new AppError(404, 'NOT_FOUND', 'Listing not found');
+  }
+
+  return {
+    listingId: String(row.listing_id),
+    landlord: {
+      fullName: row.full_name,
+      phone: row.phone || null,
+      email: row.email,
+    },
+  };
+}
+
+module.exports = {
+  getListingFilterOptions,
+  searchListings,
+  searchMapListings,
+  getApprovedListingById,
+  getApprovedListingContact,
+};

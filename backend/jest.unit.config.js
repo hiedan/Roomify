@@ -16,6 +16,7 @@ module.exports = {
     '<rootDir>/tests/listingController.test.js',
     '<rootDir>/tests/listingSearchService.test.js',
     '<rootDir>/tests/listingSearchApi.test.js',
+    '<rootDir>/tests/mapContactFavorites.unit.test.js',
     '<rootDir>/tests/databaseConfig.test.js',
     '<rootDir>/tests/databasePool.test.js',
     '<rootDir>/tests/databaseTools.test.js',
