@@ -19,6 +19,14 @@ async function search(req, res, next) {
   }
 }
 
+async function map(req, res, next) {
+  try {
+    return sendSuccess(res, await listingSearch.searchMapListings(req.query));
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function create(req, res, next) {
   try {
     return sendSuccess(res, await listings.createListing(req.user.id, req.body), 201);
@@ -51,6 +59,14 @@ async function detail(req, res, next) {
   }
 }
 
+async function contact(req, res, next) {
+  try {
+    return sendSuccess(res, await listingSearch.getApprovedListingContact(req.params.id));
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function update(req, res, next) {
   try {
     return sendSuccess(res, await listings.updateOwnedListing(req.user.id, req.params.id, req.body));
@@ -70,10 +86,12 @@ async function remove(req, res, next) {
 module.exports = {
   filters,
   search,
+  map,
   create,
   mine,
   mineDetail,
   detail,
+  contact,
   update,
   remove,
 };
