@@ -263,13 +263,18 @@ test('approved detail is public while pending and rejected listings return indis
     title: `${keyword} approved`,
     description: 'Private synthetic description',
     district,
+    lat: 10,
+    lng: 106,
     images: [{ url: `https://example.test/${keyword}.jpg`, isCover: true }],
+    nearbyPlaces: [],
   });
   expect(approved.body.data.amenities).toEqual([]);
   expect(approved.body.data).not.toHaveProperty('owner_id');
   expect(approved.body.data).not.toHaveProperty('ownerId');
   expect(approved.body.data).not.toHaveProperty('reviewed_by');
   expect(approved.body.data).not.toHaveProperty('reject_reason');
+  expect(approved.body.data).not.toHaveProperty('phone');
+  expect(approved.body.data).not.toHaveProperty('email');
 
   for (const listingId of [listings[1], listings[2]]) {
     const response = await api.get(`/api/v1/listings/${listingId}`);
@@ -278,4 +283,27 @@ test('approved detail is public while pending and rejected listings return indis
 
   const malformed = await api.get('/api/v1/listings/not-a-listing-id');
   expectError(malformed, 400, 'VALIDATION_ERROR');
+}, 60000);
+
+test('approved detail returns nearbyPlaces sorted by distance_m ASC, id ASC', async () => {
+  const inserted = await query(
+    `INSERT INTO nearby_places (listing_id, category, name, distance_m, lat, lng)
+     VALUES
+       ($1, 'convenience_store', 'WinMart', 450, 10.002, 106.002),
+       ($1, 'university', 'ĐH Bách Khoa', 200, 10.001, 106.001),
+       ($1, 'bus_stop', 'Trạm xe buýt', 200, 10.0015, 106.0015)
+     RETURNING id`,
+    [listings[0]]
+  );
+  const [winmartId, bkId, busId] = inserted.rows.map(row => String(row.id));
+
+  const response = await api.get(`/api/v1/listings/${listings[0]}`);
+  expect(response.status).toBe(200);
+  expect(response.body.data.lat).toBe(10);
+  expect(response.body.data.lng).toBe(106);
+  expect(response.body.data.nearbyPlaces).toEqual([
+    { id: bkId, category: 'university', name: 'ĐH Bách Khoa', distanceM: 200, lat: 10.001, lng: 106.001 },
+    { id: busId, category: 'bus_stop', name: 'Trạm xe buýt', distanceM: 200, lat: 10.0015, lng: 106.0015 },
+    { id: winmartId, category: 'convenience_store', name: 'WinMart', distanceM: 450, lat: 10.002, lng: 106.002 },
+  ]);
 }, 60000);
