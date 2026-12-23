@@ -1,7 +1,11 @@
 jest.mock('../src/db', () => ({ query: jest.fn() }));
 
 const { query } = require('../src/db');
-const { getListingFilterOptions, searchListings } = require('../src/services/listingSearchService');
+const {
+  getListingFilterOptions,
+  searchListings,
+  getApprovedListingById,
+} = require('../src/services/listingSearchService');
 
 function listingRow(overrides = {}) {
   return {
@@ -218,4 +222,109 @@ test.each([0, 1])('preserves database errors from search query %i instead of ret
 
   await expect(searchListings({})).rejects.toBe(databaseError);
   expect(query).toHaveBeenCalledTimes(failureIndex + 1);
+});
+
+test('getApprovedListingById returns lat, lng, and ordered nearbyPlaces without leaking private fields', async () => {
+  query.mockResolvedValueOnce({
+    rows: [{
+      ...listingRow({
+        description: 'Spacious bright room',
+        lat: '10.772583',
+        lng: '106.657806',
+        images: [{ url: 'https://example.test/cover.jpg', isCover: true }],
+        nearby_places: [
+          {
+            id: 11,
+            category: 'university',
+            name: 'ĐH Bách Khoa TP.HCM',
+            distanceM: '250',
+            lat: '10.7731',
+            lng: '106.6596',
+          },
+          {
+            id: 12,
+            category: 'convenience_store',
+            name: 'Circle K',
+            distanceM: '400',
+            lat: null,
+            lng: null,
+          },
+        ],
+      }),
+    }],
+  });
+
+  const detail = await getApprovedListingById('9007199254740993');
+
+  const [sql, params] = query.mock.calls[0];
+  expect(sql).toContain("l.status = 'approved'");
+  expect(sql).toContain('FROM nearby_places np');
+  expect(sql).toContain('ORDER BY np.distance_m ASC, np.id ASC');
+  expect(params).toEqual(['9007199254740993']);
+
+  expect(detail).toEqual({
+    id: '9007199254740993',
+    title: 'Quiet room near campus',
+    description: 'Spacious bright room',
+    price: 4500000,
+    areaM2: 24,
+    address: '12 Sample Street',
+    district: 'Bình Thạnh',
+    provinceCode: null,
+    wardCode: null,
+    lat: 10.772583,
+    lng: 106.657806,
+    roomType: { code: 'private_room', name: 'Phòng trọ riêng' },
+    coverImageUrl: 'https://example.test/cover.jpg',
+    images: [{ url: 'https://example.test/cover.jpg', isCover: true }],
+    amenities: [{ id: '1', name: 'Wifi' }],
+    nearbyPlaces: [
+      {
+        id: '11',
+        category: 'university',
+        name: 'ĐH Bách Khoa TP.HCM',
+        distanceM: 250,
+        lat: 10.7731,
+        lng: 106.6596,
+      },
+      {
+        id: '12',
+        category: 'convenience_store',
+        name: 'Circle K',
+        distanceM: 400,
+        lat: null,
+        lng: null,
+      },
+    ],
+    createdAt: '2026-11-12T10:00:00.000Z',
+  });
+  expect(detail).not.toHaveProperty('phone');
+  expect(detail).not.toHaveProperty('email');
+  expect(detail).not.toHaveProperty('ownerId');
+  expect(detail).not.toHaveProperty('rejectReason');
+});
+
+test('getApprovedListingById defaults nearbyPlaces to empty array and throws 404 when missing', async () => {
+  query.mockResolvedValueOnce({
+    rows: [{
+      ...listingRow({
+        description: null,
+        lat: 10.77,
+        lng: 106.66,
+        images: [],
+        nearby_places: null,
+      }),
+    }],
+  });
+
+  const detail = await getApprovedListingById('101');
+  expect(detail.lat).toBe(10.77);
+  expect(detail.lng).toBe(106.66);
+  expect(detail.nearbyPlaces).toEqual([]);
+
+  query.mockResolvedValueOnce({ rows: [] });
+  await expect(getApprovedListingById('999')).rejects.toMatchObject({
+    status: 404,
+    code: 'NOT_FOUND',
+  });
 });

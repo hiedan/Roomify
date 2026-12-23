@@ -89,13 +89,53 @@ The current landlord listing create/update endpoints do not accept province/ward
 
 ## `GET /listings/{id}`
 
-Returns a public detail projection only when the listing exists and is administrator-approved. The response includes the public summary fields plus description, ordered public images, and amenity names/IDs. It excludes owner/account details, moderation metadata, and private contact data.
+Returns a public detail projection only when the listing exists and is administrator-approved. The response includes the public summary fields plus `description`, geographic coordinates (`lat`, `lng`), ordered public `images`, amenity names/IDs (`amenities`), and ordered nearby places (`nearbyPlaces`). It strictly excludes owner/account details (`ownerId`), moderation metadata (`reviewedBy`, `rejectReason`), and private landlord contact data (`phone`, `email`).
 
 - `200`: `{ "success": true, "data": { ... } }`
 - `400 VALIDATION_ERROR`: malformed identifier.
 - `404 NOT_FOUND`: missing or non-approved listing; pending and rejected records are indistinguishable from missing records.
 
-The detail `data` object contains the summary fields shown above plus `description` and `images`. Each image contains only `url` and `isCover`, ordered by `sort_order ASC, id ASC`. The `amenities` array uses the same `{ "id", "name" }` projection as search summaries.
+### Success: `200`
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "123",
+    "title": "Room near campus",
+    "description": "Spacious bright room with balcony.",
+    "price": 4500000,
+    "areaM2": 24,
+    "address": "Example street",
+    "district": "Bình Thạnh",
+    "provinceCode": null,
+    "wardCode": null,
+    "lat": 10.772583,
+    "lng": 106.657806,
+    "roomType": { "code": "private_room", "name": "Phòng trọ riêng" },
+    "coverImageUrl": "https://example.test/cover.jpg",
+    "images": [
+      { "url": "https://example.test/cover.jpg", "isCover": true }
+    ],
+    "amenities": [
+      { "id": "1", "name": "Wifi" }
+    ],
+    "nearbyPlaces": [
+      {
+        "id": "11",
+        "category": "university",
+        "name": "ĐH Bách Khoa TP.HCM",
+        "distanceM": 250,
+        "lat": 10.7731,
+        "lng": 106.6596
+      }
+    ],
+    "createdAt": "2026-11-12T10:00:00.000Z"
+  }
+}
+```
+
+The detail `data` object contains the summary fields shown above plus `description`, `lat` (number), `lng` (number), `images`, and `nearbyPlaces`. Each image contains only `url` and `isCover`, ordered by `sort_order ASC, id ASC`. The `amenities` array uses the same `{ "id", "name" }` projection as search summaries. The `nearbyPlaces` array contains `{ "id", "category", "name", "distanceM", "lat", "lng" }` objects (`lat` and `lng` are `number | null`), ordered by `distance_m ASC, id ASC`, and defaults to `[]` when no nearby places are recorded for the listing. Private landlord contact fields (`phone`, `email`) and moderation/owner metadata are never included in this response.
 
 ## Query and Result Semantics
 

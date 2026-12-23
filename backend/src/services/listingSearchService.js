@@ -295,6 +295,7 @@ async function getApprovedListingById(input) {
   const id = listingIdSchema.parse(input);
   const result = await query(
     `SELECT l.id, l.title, l.description, l.price, l.area_m2, l.address, l.district, l.province_code, l.ward_code,
+        l.lat, l.lng,
         rt.code AS room_type_code, rt.name AS room_type_name,
         (SELECT image.url
           FROM listing_images image
@@ -311,6 +312,16 @@ async function getApprovedListingById(input) {
           FROM listing_amenities la
           JOIN amenities a ON a.id = la.amenity_id
           WHERE la.listing_id = l.id), '[]'::json) AS amenities,
+        COALESCE((SELECT json_agg(json_build_object(
+          'id', np.id::text,
+          'category', np.category,
+          'name', np.name,
+          'distanceM', np.distance_m,
+          'lat', np.lat,
+          'lng', np.lng
+        ) ORDER BY np.distance_m ASC, np.id ASC)
+          FROM nearby_places np
+          WHERE np.listing_id = l.id), '[]'::json) AS nearby_places,
         l.created_at
       FROM listings l
       LEFT JOIN room_types rt ON rt.id = l.room_type_id
@@ -331,12 +342,24 @@ async function getApprovedListingById(input) {
     district: row.district,
     provinceCode: row.province_code || null,
     wardCode: row.ward_code || null,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
     roomType: row.room_type_code
       ? { code: row.room_type_code, name: row.room_type_name }
       : null,
     coverImageUrl: row.cover_image_url || null,
     images: Array.isArray(row.images) ? row.images : [],
     amenities: Array.isArray(row.amenities) ? row.amenities : [],
+    nearbyPlaces: Array.isArray(row.nearby_places)
+      ? row.nearby_places.map((place) => ({
+        id: String(place.id),
+        category: place.category,
+        name: place.name,
+        distanceM: Number(place.distanceM),
+        lat: place.lat !== null && place.lat !== undefined ? Number(place.lat) : null,
+        lng: place.lng !== null && place.lng !== undefined ? Number(place.lng) : null,
+      }))
+      : [],
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
   };
 }
