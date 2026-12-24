@@ -9,10 +9,10 @@ export async function updateUserRoleRequest(token, targetId, role, signal) {
   });
 }
 
-export async function updateUserStatusRequest(token, targetId, isActive, signal) {
+export async function updateUserStatusRequest(token, targetId, isActive, signal, reason) {
   return apiRequest(`/admin/users/${encodeURIComponent(targetId)}/status`, {
     method: 'PATCH',
-    body: { isActive },
+    body: isActive ? { isActive } : { isActive, reason },
     token,
     signal,
   });

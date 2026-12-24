@@ -311,6 +311,18 @@ async function getApprovedListingById(input) {
           FROM listing_amenities la
           JOIN amenities a ON a.id = la.amenity_id
           WHERE la.listing_id = l.id), '[]'::json) AS amenities,
+        l.nearby_sync_status,
+        COALESCE((SELECT json_agg(json_build_object(
+          'id', place.id::text, 'category', place.category, 'name', place.name,
+          'address', place.address, 'distanceKm', round(place.distance_m / 1000.0, 2)
+        ) ORDER BY place.category, place.distance_m, place.id)
+          FROM nearby_places place
+          WHERE place.listing_id = l.id), '[]'::json) AS nearby_places,
+        COALESCE((SELECT json_agg(json_build_object(
+          'category', result.category, 'status', result.status, 'retrievedAt', result.retrieved_at
+        ) ORDER BY result.category)
+          FROM nearby_place_sync_results result
+          WHERE result.listing_id = l.id), '[]'::json) AS nearby_category_statuses,
         l.created_at
       FROM listings l
       LEFT JOIN room_types rt ON rt.id = l.room_type_id
@@ -337,6 +349,9 @@ async function getApprovedListingById(input) {
     coverImageUrl: row.cover_image_url || null,
     images: Array.isArray(row.images) ? row.images : [],
     amenities: Array.isArray(row.amenities) ? row.amenities : [],
+    nearbySyncStatus: row.nearby_sync_status,
+    nearbyPlaces: Array.isArray(row.nearby_places) ? row.nearby_places : [],
+    nearbyCategoryStatuses: Array.isArray(row.nearby_category_statuses) ? row.nearby_category_statuses : [],
     createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
   };
 }

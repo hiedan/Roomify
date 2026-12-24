@@ -287,6 +287,7 @@ describe('updateOwnedListing', () => {
       if (sql.includes('UPDATE listings')) {
         expect(sql).toContain("status = 'pending'");
         expect(sql).toContain('reject_reason = NULL');
+        expect(sql).toContain("nearby_sync_status = 'not_requested'");
         return { rows: [{ id: '101' }] };
       }
       return { rows: [] };
@@ -311,5 +312,7 @@ describe('updateOwnedListing', () => {
     const result = await updateOwnedListing(validLandlord.id, '101', { price: 4000000 });
     expect(result.status).toBe('pending');
     expect(result.rejectReason).toBeNull();
+    expect(client.query).toHaveBeenCalledWith('DELETE FROM nearby_places WHERE listing_id = $1', ['101']);
+    expect(client.query).toHaveBeenCalledWith('DELETE FROM nearby_place_sync_results WHERE listing_id = $1', ['101']);
   });
 });

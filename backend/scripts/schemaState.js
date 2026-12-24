@@ -47,7 +47,7 @@ async function readSchemaState(client) {
 }
 
 const types = { bigserial: 'int8', bigint: 'int8', serial: 'int4', integer: 'int4', real: 'float4',
-  'double precision': 'float8', boolean: 'bool', timestamptz: 'timestamptz', text: 'text' };
+  'double precision': 'float8', boolean: 'bool', timestamptz: 'timestamptz', text: 'text', bytea: 'bytea' };
 
 function assertColumnDefinitions(state, table, definitions) {
   for (const [column, definition] of Object.entries(definitions)) {

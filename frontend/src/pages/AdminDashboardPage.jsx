@@ -3,9 +3,11 @@ import { useAuth } from '../context/AuthContext';
 import { PortalLayout, roleNames } from '../components/AppLayout';
 import Icon from '../components/Icon';
 import AdminLandlordRequests from '../components/AdminLandlordRequests';
+import AdminAccountManagement from '../components/AdminAccountManagement';
 
 function ConfirmUpdate({ changes, onCancel, onConfirm }) {
   const dialog = useRef(null);
+  const [reason, setReason] = useState('');
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
@@ -20,9 +22,15 @@ function ConfirmUpdate({ changes, onCancel, onConfirm }) {
     <h2 id="confirm-title">{locking ? 'Khóa' : 'Cập nhật'} tài khoản #{changes.id}?</h2>
     <p>{changes.fullName} · {changes.email}</p>
     <dl className="confirmation-summary"><div><dt>Vai trò mới</dt><dd>{roleNames[changes.role]}</dd></div><div><dt>Trạng thái mới</dt><dd>{changes.isActive ? 'Hoạt động' : 'Bị khóa'}</dd></div></dl>
-    {locking && <p className="lock-warning">Tài khoản sẽ không thể đăng nhập hoặc tiếp tục sử dụng phiên hiện tại.</p>}
+    {locking && <>
+      <p className="lock-warning">Tài khoản sẽ không thể đăng nhập hoặc tiếp tục sử dụng phiên hiện tại.</p>
+      <div className="field-group account-lock-reason"><label className="field-label" htmlFor="lookup-lock-reason">Lý do khóa tài khoản</label>
+        <textarea id="lookup-lock-reason" className="select-input" required maxLength={500} rows={4} autoFocus
+          value={reason} onChange={event => setReason(event.target.value)} /></div>
+    </>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => dismiss(onCancel)} autoFocus>Hủy</button>
-      <button type="button" className={locking ? 'danger-button' : 'primary-button'} onClick={() => dismiss(onConfirm)}><Icon name={locking ? 'lock' : 'check'} size={16} />{locking ? 'Xác nhận khóa' : 'Xác nhận cập nhật'}</button>
+      <button type="button" className={locking ? 'danger-button' : 'primary-button'} disabled={locking && !reason.trim()}
+        onClick={() => dismiss(() => onConfirm(reason.trim()))}><Icon name={locking ? 'lock' : 'check'} size={16} />{locking ? 'Xác nhận khóa' : 'Xác nhận cập nhật'}</button>
     </div>
   </dialog>;
 }
@@ -77,7 +85,7 @@ export default function AdminDashboardPage() {
     setChanges({ ...target, role, isActive });
   };
 
-  const confirmUpdate = async () => {
+  const confirmUpdate = async reason => {
     if (loading || !changes) return;
     const update = changes;
     setChanges(null);
@@ -86,7 +94,8 @@ export default function AdminDashboardPage() {
       // These endpoints are separate operations; report each result, including partial success.
       const results = await Promise.allSettled([
         request(`/admin/users/${encodeURIComponent(update.id)}/role`, { method: 'PATCH', body: { role: update.role } }),
-        request(`/admin/users/${encodeURIComponent(update.id)}/status`, { method: 'PATCH', body: { isActive: update.isActive } }),
+        request(`/admin/users/${encodeURIComponent(update.id)}/status`, { method: 'PATCH',
+          body: update.isActive ? { isActive: true } : { isActive: false, reason } }),
       ]);
       const messages = results.map((result, index) => result.status === 'fulfilled'
         ? index === 0 ? `Vai trò: ${roleNames[result.value.user.role]}.` : `Trạng thái: ${result.value.user.isActive ? 'Hoạt động' : 'Bị khóa'}.`
@@ -103,6 +112,7 @@ export default function AdminDashboardPage() {
   return <PortalLayout kind="admin">
     <main className="portal-content" aria-label="Không gian quản trị">
       <div className="portal-page-heading"><div><p className="eyebrow">QUẢN TRỊ TÀI KHOẢN</p><h1>Quản lý người dùng</h1><p>Quản lý vai trò, trạng thái và quyền truy cập tài khoản trên Roomify.</p></div></div>
+      <AdminAccountManagement refreshKey={requestRefresh} onAccountChanged={() => setRequestRefresh(value => value + 1)} />
       <AdminLandlordRequests refreshKey={requestRefresh} />
       <div className="admin-grid">
         <section className="content-card">

@@ -498,7 +498,7 @@ If at step 6 of the Basic Flow, the Admin selects another listing or navigates a
 ### 1. Use-Case Name – UC-19: Approve Listing
 
 #### 1.1 Brief Description
-This use case extends **UC-18 (Review Pending Listings)** when an Admin approves a pending listing. Approving a listing automatically triggers **UC-21 (Retrieve Nearby Information)** to fetch and store nearby schools and Bach Hoa Xanh stores from the Google Maps Platform, changes the listing status to **Approved**, and publishes the listing to all public search, map, and AI recommendation views.
+This use case extends **UC-18 (Review Pending Listings)** when an Admin approves a pending listing. Approving a listing automatically triggers **UC-21 (Retrieve Nearby Information)** to fetch and store nearby schools and Bach Hoa Xanh stores from OpenStreetMap, changes the listing status to **Approved**, and publishes the listing to all public search, map, and AI recommendation views.
 
 ### 2. Flow of Events
 
@@ -520,8 +520,8 @@ If at step 3 of the Basic Flow, the Admin clicks **Cancel** in the confirmation 
 2. Control returns to step 6 of **UC-18 (Review Pending Listings)**.
 
 ##### 2.2.2 4a. Nearby Information Retrieval Fails During Approval
-If at step 4 of the Basic Flow, **UC-21 (Retrieve Nearby Information)** encounters a temporary Google Maps API error:
-1. The system still updates the listing status to **Approved** (or flags `nearby_data_status = Pending_Retry`) so moderation is not blocked.
+If at step 4 of the Basic Flow, **UC-21 (Retrieve Nearby Information)** cannot reach the OpenStreetMap Overpass service:
+1. The system still updates the listing status to **Approved** and flags nearby synchronization as **Pending Sync** so moderation is not blocked.
 2. The system displays a warning message to the Admin: *"Listing approved, but nearby places could not be fetched right now. You can click Re-sync Nearby Info to retry."* The use case ends.
 
 ##### 2.2.3 5a. Listing Already Moderated by Another Admin
@@ -544,7 +544,7 @@ If at step 5 of the Basic Flow, the system detects that the listing status is no
 * The listing status is updated to **Approved**, nearby place data from **UC-21** is stored with the listing, and the listing becomes publicly searchable.
 
 #### 5.2 Failure Postcondition
-* The listing remains in **Pending** status and is not visible to the public.
+* If nearby retrieval fails, the listing is still **Approved** and visible to the public while nearby synchronization remains pending for retry.
 
 ### 6. Extension Points
 * None.
@@ -624,7 +624,7 @@ If at step 3 of the Basic Flow, the Admin clicks **Cancel** or closes the modal:
 ### 1. Use-Case Name – UC-21: Retrieve Nearby Information
 
 #### 1.1 Brief Description
-This use case is automatically included when an Admin approves a listing in **UC-19 (Approve Listing)**. Using the listing's geographic coordinates, the system queries the **Google Maps Platform** to discover nearby schools/universities and **Bach Hoa Xanh** grocery stores within a configured radius, calculates their distances from the boarding house, and stores this information in the database for fast display in **UC-08 (View Listing Details)**.
+This use case is automatically included when an Admin approves a listing in **UC-19 (Approve Listing)**. Using the listing's geographic coordinates, the system queries the OpenStreetMap Overpass API to discover nearby schools/universities and **Bach Hoa Xanh** grocery stores within a configured radius, calculates their distances from the boarding house, and stores this information in the database for fast display in **UC-08 (View Listing Details)**.
 
 ### 2. Flow of Events
 
@@ -632,30 +632,30 @@ This use case is automatically included when an Admin approves a listing in **UC
 This use case begins when **UC-19 (Approve Listing)** invokes nearby-place data retrieval for the listing being approved (or when an Admin clicks **Re-sync Nearby Data**).
 
 1. The system retrieves the verified `latitude` and `longitude` coordinates of the listing.
-2. The system sends a nearby-places search request to the **Google Maps Platform** (Places API) within a configured radius (default $2.0\text{ km}$) targeting two categories:
-   * **Schools and Universities** (`university`, `school`)
+2. The system sends a nearby-places search request to the **OpenStreetMap Overpass API** within a configured radius (default $2.0\text{ km}$) targeting two categories:
+   * **Schools and Universities** (`school`, `university`, `college`)
    * **Bach Hoa Xanh Grocery Stores** (keyword `"Bach Hoa Xanh"`)
-3. The **Google Maps Platform** returns lists of matching nearby points of interest, including place name, address, coordinates, and place ID.
-4. The system calculates the distance (in kilometers) from the boarding house to each returned place, sorts the results by proximity, and selects the closest entries for each category.
-5. The system saves the structured nearby-places records (place name, category, address, distance in $\text{km}$, and retrieval timestamp) in the database linked to the listing ID.
+3. The **OpenStreetMap Overpass API** returns matching map objects, including place name, address tags, coordinates, and OSM object ID. Results depend on OpenStreetMap coverage and may be incomplete.
+4. The system calculates each place's distance from the boarding house, sorts the results by proximity, and selects up to five entries for each category.
+5. The system saves the structured nearby-place records (place name, category, address, distance in meters, coordinates, and OSM object ID) in the database linked to the listing ID.
 6. The system displays the retrieved nearby schools and Bach Hoa Xanh stores in the **Nearby Information Verification Panel** and returns control to **UC-19**. The use case ends.
 
 #### 2.2 Alternative Flows
 
 ##### 2.2.1 3a. No Nearby Schools or Bach Hoa Xanh Found Within Radius
-If at step 3 of the Basic Flow, the **Google Maps Platform** returns zero results for one or both categories within the $2.0\text{ km}$ radius:
+If at step 3 of the Basic Flow, the **OpenStreetMap Overpass API** returns zero results for one or both categories within the $2.0\text{ km}$ radius:
 1. The system records an empty nearby list for that category (with status *"No locations found within 2.0 km"*) in the database so **UC-08** can inform Tenants accurately.
 2. The use case continues to step 6 of the Basic Flow.
 
-##### 2.2.2 2a. Google Maps Platform API Failure or Timeout
-If at step 2 or 3 of the Basic Flow, the **Google Maps Platform** is unreachable, times out, or returns an API quota error:
+##### 2.2.2 2a. OpenStreetMap Overpass Failure or Timeout
+If at step 2 or 3 of the Basic Flow, the **OpenStreetMap Overpass API** is unreachable or times out:
 1. The system logs the API error details and marks the listing's nearby-information sync status as **Pending Sync**.
 2. The system provides a **Re-sync Nearby Data** button on the Admin panel so the Admin can trigger **UC-21** again once connectivity is restored, and returns control to **UC-19**. The use case ends.
 
 ### 3. Special Requirements
 
 #### 3.1 Persist-Once Read-Many Architecture
-* Nearby place data must be persisted in Roomify's Supabase PostgreSQL database during **UC-21** so that **UC-08 (View Listing Details)** reads the stored data through the backend without calling the Google Maps API on every page view.
+* Nearby place data must be persisted in Roomify's Supabase PostgreSQL database during **UC-21** so that **UC-08 (View Listing Details)** reads the stored data through the backend without calling the Overpass API on every page view. Public nearby-place displays must attribute OpenStreetMap contributors.
 
 ### 4. Preconditions
 
@@ -665,7 +665,7 @@ If at step 2 or 3 of the Basic Flow, the **Google Maps Platform** is unreachable
 ### 5. Postconditions
 
 #### 5.1 Success Postcondition
-* The database stores the list of nearby schools/universities and Bach Hoa Xanh stores (with distances in $\text{km}$) associated with the approved listing.
+* The database stores up to five nearby education facilities and Bach Hoa Xanh stores per category, with distances in meters, associated with the approved listing.
 
 #### 5.2 Failure Postcondition
 * The listing's nearby-data sync flag is marked for retry, and no corrupted place records are saved.

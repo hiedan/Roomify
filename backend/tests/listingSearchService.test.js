@@ -1,7 +1,7 @@
 jest.mock('../src/db', () => ({ query: jest.fn() }));
 
 const { query } = require('../src/db');
-const { getListingFilterOptions, searchListings } = require('../src/services/listingSearchService');
+const { getListingFilterOptions, searchListings, getApprovedListingById } = require('../src/services/listingSearchService');
 
 function listingRow(overrides = {}) {
   return {
@@ -190,6 +190,46 @@ test('unsupported district values are rejected rather than ignored', async () =>
     status: 400,
     code: 'VALIDATION_ERROR',
   });
+  expect(query).toHaveBeenCalledTimes(1);
+});
+
+test('approved detail reads persisted nearby places without external provider calls', async () => {
+  query.mockResolvedValueOnce({ rows: [{
+    ...listingRow(),
+    description: 'Synthetic description',
+    area_m2: 24,
+    address: '12 Sample Street',
+    district: 'Bình Thạnh',
+    province_code: '79',
+    ward_code: '00001',
+    nearby_sync_status: 'synced',
+    nearby_places: [{
+      id: '301',
+      category: 'education',
+      name: 'Synthetic University',
+      address: 'Campus Road',
+      distanceKm: 0.42,
+    }],
+    nearby_category_statuses: [
+      { category: 'education', status: 'found', retrievedAt: new Date('2026-12-21T00:00:00Z') },
+      { category: 'bach_hoa_xanh', status: 'no_locations', retrievedAt: new Date('2026-12-21T00:00:00Z') },
+    ],
+    images: [{ url: 'https://example.test/cover.jpg', isCover: true }],
+  }] });
+
+  const result = await getApprovedListingById('9007199254740993');
+
+  expect(result.nearbySyncStatus).toBe('synced');
+  expect(result.nearbyPlaces).toEqual([{
+    id: '301',
+    category: 'education',
+    name: 'Synthetic University',
+    address: 'Campus Road',
+    distanceKm: 0.42,
+  }]);
+  expect(result.nearbyCategoryStatuses).toHaveLength(2);
+  expect(result.nearbyCategoryStatuses[1]).toMatchObject({ category: 'bach_hoa_xanh', status: 'no_locations' });
+  expect(query.mock.calls[0][0]).toContain('FROM nearby_place_sync_results result');
   expect(query).toHaveBeenCalledTimes(1);
 });
 

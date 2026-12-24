@@ -12,7 +12,7 @@ let client;
 beforeEach(() => {
   jest.clearAllMocks();
   client = { release: jest.fn(), query: jest.fn(async (sql, params) => {
-    if (sql.startsWith('SELECT id FROM landlord_requests')) return { rows: [{ id: '11' }] };
+    if (sql.startsWith('SELECT id, id_front_image')) return { rows: [{ id: '11', has_front_document: true, has_back_document: true }] };
     if (sql.includes('FOR UPDATE')) return { rows: [{ ...ACTOR }, { ...TARGET }] };
     if (sql.startsWith('UPDATE users SET role')) return { rows: [{ ...TARGET, role: params[0] }] };
     if (sql.startsWith('UPDATE users SET is_active')) return { rows: [{ ...TARGET, is_active: params[0] }] };
@@ -46,7 +46,7 @@ test('lookup reports an unknown account without echoing its identifier', async (
 
 test('legacy role assignment cannot grant landlord access without a pending application', async () => {
   const original = client.query.getMockImplementation();
-  client.query.mockImplementation((sql, params) => sql.startsWith('SELECT id FROM landlord_requests')
+  client.query.mockImplementation((sql, params) => sql.startsWith('SELECT id, id_front_image')
     ? Promise.resolve({ rows: [] }) : original(sql, params));
   await expect(changeRole(ACTOR.id, TARGET.id, { role: 'landlord' }))
     .rejects.toMatchObject({ status: 409, code: 'LANDLORD_REQUEST_REQUIRED' });
@@ -54,19 +54,31 @@ test('legacy role assignment cannot grant landlord access without a pending appl
   expect(client.query.mock.calls.at(-1)).toEqual(['ROLLBACK']);
 });
 
+test('legacy role assignment requires both identity documents on the pending application', async () => {
+  const original = client.query.getMockImplementation();
+  client.query.mockImplementation((sql, params) => sql.startsWith('SELECT id, id_front_image')
+    ? Promise.resolve({ rows: [{ id: '11', has_front_document: true, has_back_document: false }] })
+    : original(sql, params));
+  await expect(changeRole(ACTOR.id, TARGET.id, { role: 'landlord' }))
+    .rejects.toMatchObject({ status: 409, code: 'IDENTITY_DOCUMENTS_REQUIRED' });
+  expect(client.query.mock.calls.some(([sql]) => /^(UPDATE|INSERT)/.test(sql))).toBe(false);
+  expect(client.query.mock.calls.at(-1)).toEqual(['ROLLBACK']);
+});
+
 test.each([
-  ['role', 'landlord', 'role_change', 'tenant', 'landlord'],
-  ['status', false, 'account_disable', 'true', 'false'],
-])('changes %s and audits on the same locked transaction', async (kind, value, action, previous, nextValue) => {
+  ['role', 'landlord', 'role_change', 'tenant', 'landlord', { role: 'landlord' }],
+  ['status', false, 'account_disable', 'true', 'false', { isActive: false, reason: 'Repeated policy violations' }],
+])('changes %s and audits on the same locked transaction', async (kind, value, action, previous, nextValue, body) => {
   const result = kind === 'role'
-    ? await changeRole(ACTOR.id, TARGET.id, { role: value })
-    : await changeStatus(ACTOR.id, TARGET.id, { isActive: value });
+    ? await changeRole(ACTOR.id, TARGET.id, body)
+    : await changeStatus(ACTOR.id, TARGET.id, body);
   expect(client.query.mock.calls[0]).toEqual(['BEGIN']);
   const lock = client.query.mock.calls[1];
   expect(lock[0]).toMatch(/ORDER BY id FOR UPDATE/);
   expect(lock[1]).toEqual([[ACTOR.id, TARGET.id]]);
   const audit = client.query.mock.calls.find(([sql]) => sql.includes('INSERT INTO admin_action_audits'));
-  expect(audit[1]).toEqual([ACTOR.id, TARGET.id, action, previous, nextValue]);
+  expect(audit[1]).toEqual([ACTOR.id, TARGET.id, action, previous, nextValue,
+    kind === 'status' ? 'Repeated policy violations' : null]);
   expect(audit[0]).not.toMatch(/password|token/i);
   expect(client.query.mock.calls.at(-1)).toEqual(['COMMIT']);
   expect(client.release).toHaveBeenCalledTimes(1);
@@ -106,7 +118,7 @@ test.each(['role', 'status'])('never mutates an admin target in a %s request', a
 
 test('missing target uses NOT_FOUND after actor authorization', async () => {
   client.query.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [ACTOR] });
-  await expect(changeStatus(ACTOR.id, TARGET.id, { isActive: false }))
+  await expect(changeStatus(ACTOR.id, TARGET.id, { isActive: false, reason: 'Repeated policy violations' }))
     .rejects.toMatchObject({ status: 404, code: 'NOT_FOUND' });
 });
 
@@ -126,12 +138,58 @@ test.each([undefined, null, {}, { role: 'admin' }, { role: 'guest' }, { role: 1 
 );
 
 test.each([undefined, null, {}, { isActive: 'false' }, { isActive: 0 }, { isActive: null },
-  { isActive: [] }, { isActive: false, role: 'tenant' }])(
+  { isActive: [] }, { isActive: false, role: 'tenant' }, { isActive: false },
+  { isActive: false, reason: '   ' }, { isActive: false, reason: 'x'.repeat(501) },
+  { isActive: true, reason: 'not applicable' }])(
   'strictly validates boolean status payloads before connecting', async (body) => {
     await expect(changeStatus(ACTOR.id, TARGET.id, body)).rejects.toBeInstanceOf(ZodError);
     expect(pool.connect).not.toHaveBeenCalled();
   }
 );
+
+test('lists accounts with filtered pagination and safe profile fields', async () => {
+  query
+    .mockResolvedValueOnce({ rows: [{ total_users: '25', tenants: '18', landlords: '6', locked_accounts: '2' }] })
+    .mockResolvedValueOnce({ rows: [{ total: '7' }] })
+    .mockResolvedValueOnce({ rows: [{ ...TARGET, phone: '0901234567', created_at: new Date('2026-01-01T00:00:00Z') }] });
+  const result = await require('../src/services/adminService').listAccounts({
+    search: '  090%  ', role: 'landlord', status: 'active', page: '2', limit: '5',
+  });
+  expect(result).toEqual({
+    users: [{
+      id: TARGET.id, fullName: TARGET.full_name, email: TARGET.email, phone: '0901234567',
+      role: TARGET.role, isActive: true, createdAt: new Date('2026-01-01T00:00:00Z'),
+    }],
+    summary: { totalUsers: 25, tenants: 18, landlords: 6, lockedAccounts: 2 },
+    pagination: { page: 2, limit: 5, total: 7 },
+  });
+  expect(query).toHaveBeenCalledTimes(3);
+  expect(query.mock.calls[1][0]).toContain('role = $1 AND is_active = $2');
+  expect(query.mock.calls[1][0]).toContain('POSITION(LOWER($3) IN LOWER(full_name))');
+  expect(query.mock.calls[1][1]).toEqual(['landlord', true, '090%']);
+  expect(query.mock.calls[2][1]).toEqual(['landlord', true, '090%', 5, 5]);
+  expect(query.mock.calls[2][0]).toContain('ORDER BY created_at DESC, id DESC');
+  expect(query.mock.calls[2][0]).not.toMatch(/password|session_version/i);
+  expect(query.mock.calls[2][0]).not.toContain('090%');
+});
+
+test('clamps an out-of-range requested page to the final available page', async () => {
+  query
+    .mockResolvedValueOnce({ rows: [{ total_users: '20', tenants: '15', landlords: '4', locked_accounts: '1' }] })
+    .mockResolvedValueOnce({ rows: [{ total: '12' }] })
+    .mockResolvedValueOnce({ rows: [] });
+  const result = await require('../src/services/adminService').listAccounts({ page: '99', limit: '5' });
+  expect(result.pagination).toEqual({ page: 3, limit: 5, total: 12 });
+  expect(query.mock.calls[2][1]).toEqual([5, 10]);
+});
+
+test.each([
+  { role: 'root' }, { status: 'disabled' }, { page: '0' }, { page: '1.5' },
+  { limit: '101' }, { search: 'x'.repeat(101) }, { unexpected: 'value' },
+])('rejects invalid account list filters before querying: %p', async filters => {
+  await expect(require('../src/services/adminService').listAccounts(filters)).rejects.toBeInstanceOf(ZodError);
+  expect(query).not.toHaveBeenCalled();
+});
 
 test.each(['UPDATE users', 'INSERT INTO admin_action_audits', 'COMMIT'])(
   'rolls back and preserves a %s failure', async (at) => {
@@ -153,7 +211,7 @@ test('preserves the original failure and discards a connection whose rollback fa
     if (sql === 'ROLLBACK') return Promise.reject(rollbackError);
     return original(sql, params);
   });
-  await expect(changeStatus(ACTOR.id, TARGET.id, { isActive: false })).rejects.toBe(originalError);
+  await expect(changeStatus(ACTOR.id, TARGET.id, { isActive: false, reason: 'Repeated policy violations' })).rejects.toBe(originalError);
   expect(client.release).toHaveBeenCalledWith(rollbackError);
 });
 
