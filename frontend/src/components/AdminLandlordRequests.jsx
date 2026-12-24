@@ -59,6 +59,108 @@ function ReviewDialog({ selection, onClose, onReviewed }) {
   </dialog>;
 }
 
+function RequestDetailsDialog({ application: selectedApplication, onClose, onDecision }) {
+  const { request, requestBlob } = useAuth();
+  const dialog = useRef(null);
+  const objectUrls = useRef([]);
+  const [application, setApplication] = useState(null);
+  const [documents, setDocuments] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    dialog.current.showModal();
+    const load = async () => {
+      try {
+        const result = await request(`/admin/landlord-requests/${encodeURIComponent(selectedApplication.id)}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setApplication(result.application);
+        const sides = ['front', 'back'];
+        const results = await Promise.all(sides.map(async side => {
+          if (!result.documents[side]) return [side, { missing: true }];
+          try {
+            const blob = await requestBlob(`/admin/landlord-requests/${encodeURIComponent(selectedApplication.id)}/documents/${side}`, { signal: controller.signal });
+            return [side, { blob }];
+          } catch (err) {
+            if (controller.signal.aborted) return [side, { error: '' }];
+            return [side, { error: err.message || 'Không thể tải ảnh giấy tờ.' }];
+          }
+        }));
+        if (controller.signal.aborted) return;
+        const nextDocuments = {};
+        results.forEach(([side, result]) => {
+          if (result.blob) {
+            const url = URL.createObjectURL(result.blob);
+            objectUrls.current.push(url);
+            nextDocuments[side] = { url };
+          } else nextDocuments[side] = result;
+        });
+        setDocuments(nextDocuments);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err.message || 'Không thể tải hồ sơ.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      controller.abort();
+      objectUrls.current.forEach(url => URL.revokeObjectURL(url));
+      objectUrls.current = [];
+      if (dialog.current?.open) dialog.current.close();
+    };
+  }, [request, requestBlob, selectedApplication.id]);
+
+  const close = () => { dialog.current.close(); onClose(); };
+  const decide = decision => {
+    dialog.current.close();
+    onDecision(application, decision);
+  };
+  const canApprove = documents.front?.url && documents.back?.url;
+  const showDocument = (side, label) => {
+    const document = documents[side];
+    return <div className="identity-document" key={side}>
+      <h3>{label}</h3>
+      {document?.url ? <img src={document.url} alt={label} /> :
+        <p className={document?.error ? 'message error-message' : 'field-hint'}>
+          {document?.error || (document?.missing ? 'Không có ảnh trong hồ sơ này.' : loading ? 'Đang tải ảnh...' : 'Ảnh chưa sẵn sàng.')}
+        </p>}
+    </div>;
+  };
+
+  return <dialog ref={dialog} className="confirmation-dialog application-details-dialog" aria-labelledby="request-details-title"
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <button type="button" className="dialog-close" aria-label="Đóng hồ sơ" onClick={close}><Icon name="close" size={18} /></button>
+    <h2 id="request-details-title">Hồ sơ đăng ký chủ trọ</h2>
+    {loading && <p role="status">Đang tải hồ sơ...</p>}
+    {error && <p className="message error-message" role="alert">{error}</p>}
+    {application && <>
+      <dl className="application-details">
+        <div><dt>Họ và tên</dt><dd>{application.contactName}</dd></div>
+        <div><dt>Số CCCD</dt><dd>{application.citizenId || '—'}</dd></div>
+        <div><dt>Địa chỉ thường trú</dt><dd>{application.permanentAddress || '—'}</dd></div>
+        <div><dt>Số điện thoại</dt><dd>{application.phone}</dd></div>
+        <div><dt>Email tài khoản</dt><dd>{application.applicant.email}</dd></div>
+        {application.message && <div><dt>Thông tin bổ sung</dt><dd>{application.message}</dd></div>}
+      </dl>
+      <div className="identity-documents">
+        {showDocument('front', 'CCCD mặt trước')}
+        {showDocument('back', 'CCCD mặt sau')}
+      </div>
+    </>}
+    <div className="dialog-actions">
+      <button type="button" className="secondary-button" onClick={close}>Đóng</button>
+      {application?.status === 'pending' && <>
+        <button type="button" className="danger-button" disabled={loading} onClick={() => decide('rejected')}>Từ chối</button>
+        <button type="button" className="primary-button" disabled={loading || !canApprove || !application.applicant.isActive || application.applicant.role === 'admin'}
+          onClick={() => decide('approved')}>Duyệt cấp quyền</button>
+      </>}
+    </div>
+    {application?.status === 'pending' && !canApprove && <p className="review-notice">Cần tải được cả hai ảnh CCCD mới có thể phê duyệt yêu cầu.</p>}
+  </dialog>;
+}
+
 export default function AdminLandlordRequests({ refreshKey = 0 }) {
   const { request } = useAuth();
   const [filter, setFilter] = useState('pending');
@@ -67,6 +169,7 @@ export default function AdminLandlordRequests({ refreshKey = 0 }) {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [selection, setSelection] = useState(null);
+  const [details, setDetails] = useState(null);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
@@ -96,9 +199,10 @@ export default function AdminLandlordRequests({ refreshKey = 0 }) {
         {!application.applicant.isActive && <p className="application-rejection">Tài khoản đang bị khóa; cần mở lại trước khi cấp quyền.</p>}
         {application.applicant.role === 'admin' && application.status === 'pending' && <p className="review-notice">{administratorNotice}</p>}
         {application.rejectionReason && <p className="application-rejection">Lý do từ chối: {application.rejectionReason}</p>}
-        {application.status === 'pending' && <div className="request-actions"><button type="button" className="danger-text-button" onClick={() => setSelection({ application, decision: 'rejected' })}>Từ chối</button>
-          <button type="button" className="primary-button" disabled={!application.applicant.isActive || application.applicant.role === 'admin'} onClick={() => setSelection({ application, decision: 'approved' })}><Icon name="check" size={17} />Duyệt cấp quyền</button></div>}
+        <div className="request-actions"><button type="button" className="primary-button" onClick={() => setDetails(application)}>Xem hồ sơ{application.status === 'pending' && <> và xét duyệt<Icon name="arrow" size={17} /></>}</button></div>
       </article>)}</div>}
+    {details && <RequestDetailsDialog application={details} onClose={() => setDetails(null)}
+      onDecision={(application, decision) => { setDetails(null); setSelection({ application, decision }); }} />}
     {selection && <ReviewDialog selection={selection} onClose={() => { setSelection(null); reload(); }} onReviewed={() => {
       setMessage(selection.decision === 'approved' ? `Đã duyệt cấp quyền chủ trọ cho ${selection.application.contactName}.` : `Đã từ chối yêu cầu của ${selection.application.contactName}.`);
       setSelection(null);

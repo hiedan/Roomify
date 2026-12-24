@@ -34,6 +34,51 @@ function lookup(actor, input) {
   return result;
 }
 
+function list(actor, input) {
+  const result = api.get('/api/v1/admin/users').query(input);
+  if (actor) result.set('Authorization', `Bearer ${actor.token}`);
+  return result;
+}
+
+test('admin searches and filters a paginated account list without exposing credentials', async () => {
+  const admin = await account('admin');
+  const target = await account('tenant');
+  const response = await list(admin, {
+    search: target.email, role: 'tenant', status: 'active', page: '1', limit: '1',
+  });
+  expect(response.status).toBe(200);
+  expect(response.body.success).toBe(true);
+  expect(response.body.data.users).toEqual([expect.objectContaining({
+    id: target.id, fullName: target.full_name, email: target.email, phone: null,
+    role: 'tenant', isActive: true, createdAt: expect.any(String),
+  })]);
+  expect(response.body.data.summary).toEqual({
+    totalUsers: expect.any(Number), tenants: expect.any(Number),
+    landlords: expect.any(Number), lockedAccounts: expect.any(Number),
+  });
+  expect(response.body.data.pagination).toEqual({ page: 1, limit: 1, total: 1 });
+  expect(JSON.stringify(response.body)).not.toMatch(/password|hash|token|session_version/i);
+});
+
+test('account list supports the Admin filter while protected admin records remain read-only', async () => {
+  const admin = await account('admin');
+  const response = await list(admin, { search: admin.email, role: 'admin', status: 'active' });
+  expect(response.status).toBe(200);
+  expect(response.body.data.users).toHaveLength(1);
+  expect(response.body.data.users[0]).toMatchObject({ id: admin.id, role: 'admin', isActive: true });
+  expect((await query('SELECT id FROM admin_action_audits WHERE target_user_id = $1', [admin.id])).rowCount).toBe(0);
+});
+
+test('account list requires an administrator and rejects unsupported filters', async () => {
+  expect((await list(null, {})).status).toBe(401);
+  const tenant = await account('tenant');
+  expect((await list(tenant, {})).status).toBe(403);
+  const admin = await account('admin');
+  const invalid = await list(admin, { role: 'superuser' });
+  expect(invalid.status).toBe(400);
+  expect(invalid.body.error.code).toBe('VALIDATION_ERROR');
+});
+
 test.each(['id', 'email'])('admin finds an inactive account by %s, preserving its exact BIGINT and returning only profile fields', async field => {
   const admin = await account('admin');
   const target = await account('landlord', false, '9223372036854775807');

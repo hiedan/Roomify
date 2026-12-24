@@ -75,6 +75,17 @@ function isValidUserId(id) {
   );
 }
 
+function getSessionVersion(user) {
+  const version = user.session_version ?? user.sessionVersion ?? '0';
+  const normalized = typeof version === 'number' && Number.isSafeInteger(version)
+    ? String(version)
+    : version;
+  if (typeof normalized !== 'string' || !/^(0|[1-9]\d*)$/.test(normalized)) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'A valid session version is required');
+  }
+  return normalized;
+}
+
 /**
  * Return { token, expiresIn } for a trusted account supplied by the caller.
  * The role is a snapshot only: current DB role/status checks belong to requireAuth.
@@ -89,8 +100,9 @@ function issueToken(user, rememberMe = false) {
   }
 
   const expiresIn = rememberMe ? REMEMBERED_TTL : STANDARD_TTL;
+  const sessionVersion = getSessionVersion(user);
   // Build claims explicitly so credentials and caller-supplied JWT options cannot leak in.
-  const token = jwt.sign({ sub: String(user.id), role: user.role }, secret, {
+  const token = jwt.sign({ sub: String(user.id), role: user.role, ver: sessionVersion }, secret, {
     algorithm: JWT_ALGORITHM,
     expiresIn,
   });
@@ -120,13 +132,14 @@ function verifyToken(token) {
     typeof claims.sub !== 'string' ||
     !isValidUserId(claims.sub) ||
     !ROLES.has(claims.role) ||
+    (claims.ver !== undefined && (typeof claims.ver !== 'string' || !/^(0|[1-9]\d*)$/.test(claims.ver))) ||
     !Number.isSafeInteger(claims.iat) ||
     !Number.isSafeInteger(claims.exp) ||
     claims.exp <= claims.iat
   ) {
     throw unauthorized();
   }
-  return { sub: claims.sub, role: claims.role, iat: claims.iat, exp: claims.exp };
+  return { sub: claims.sub, role: claims.role, sessionVersion: claims.ver ?? '0', iat: claims.iat, exp: claims.exp };
 }
 
 module.exports = { hashPassword, verifyPassword, issueToken, verifyToken, validatePassword };

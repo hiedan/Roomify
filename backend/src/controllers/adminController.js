@@ -1,6 +1,14 @@
 const admin = require('../services/adminService');
 const { sendSuccess } = require('../utils/response');
 
+async function listUsers(req, res, next) {
+  try {
+    return sendSuccess(res, await admin.listAccounts(req.query));
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function lookup(req, res, next) {
   try {
     return sendSuccess(res, await admin.findAccount(req.query));
@@ -25,4 +33,4 @@ async function updateStatus(req, res, next) {
   }
 }
 
-module.exports = { lookup, updateRole, updateStatus };
+module.exports = { listUsers, lookup, updateRole, updateStatus };

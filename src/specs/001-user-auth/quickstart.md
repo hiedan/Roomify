@@ -37,6 +37,9 @@ the [root database setup](../../../README.md#database-and-local-environment):
 - Shared configuration examples must contain placeholders, not database
   passwords or real signing keys. The application still uses its existing
   Express authentication and `pg` connection, not Supabase Auth.
+- To verify UC-03 email delivery, configure `SMTP_HOST`, `SMTP_PORT`,
+  `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, and `FRONTEND_URL`.
+  Keep SMTP credentials private. Automated tests mock SMTP and never send email.
 
 From `backend/`, prepare and inspect each explicitly configured target:
 
@@ -49,8 +52,11 @@ npm.cmd run db:check:test
 
 The check commands are read-only. Migration commands validate schema/history,
 apply pending versioned migrations and handle PostGIS initialization; do not
-edit applied migrations or reset the Roomify application project. No database
-operation was executed as part of this documentation update.
+edit applied migrations or reset the Roomify application project. Migration
+`1700000006000_password_reset_tokens` adds the UC-03 token table and must be
+applied to the intended environment before enabling reset-password requests.
+The application database must be migrated deliberately by the project owner;
+the implementation verification uses only the guarded Roomify-Test target.
 
 ### JWT signing key (T004)
 
@@ -143,13 +149,13 @@ T006 role helpers and production auth routes are outside this verification scope
 
 ### T006–T009 foundation verification
 
-The foundation now supplies `requireRole`, `requireAdmin`, a central auth
-controller, and the four mounted routes: `POST /api/v1/auth/register`,
-`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, and
-`POST /api/v1/auth/logout`. The auth-only `authAccountService.js` validates strict
-payloads and coordinates parameterized SQL, the existing bcrypt/JWT helpers, and
-safe profiles. `authService.validatePassword` exposes the existing T004 validator
-for reuse without changing its policy or crypto behavior.
+The auth routes include `POST /api/v1/auth/register`,
+`POST /api/v1/auth/login`, `GET /api/v1/auth/me`, `PATCH /api/v1/auth/me`,
+`POST /api/v1/auth/forgot-password`, `POST /api/v1/auth/reset-password`, and
+`POST /api/v1/auth/logout`. The auth services validate strict payloads and
+coordinate parameterized SQL, the existing bcrypt/JWT helpers, SMTP delivery,
+and safe profiles. `authService.validatePassword` exposes the existing T004
+validator for reuse without changing its policy or crypto behavior.
 
 Registration signs the initial one-hour session inside a transaction before
 commit; a signing/configuration failure rolls back the account. The existing

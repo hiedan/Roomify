@@ -53,6 +53,23 @@ export default function ListingDetailPage() {
           <section className="listing-detail-section"><h2>Tiện ích</h2>
             {listing.amenities.length > 0 ? <ul className="listing-detail-amenities">{listing.amenities.map(amenity => <li key={amenity.id}>{amenity.name}</li>)}</ul> : <p>Chưa có thông tin tiện ích.</p>}
           </section>
+          <section className="listing-detail-section"><h2>Địa điểm gần trong 2 km</h2>
+            {listing.nearbySyncStatus === 'pending_sync' && <p className="nearby-sync-notice">Dữ liệu địa điểm gần đang chờ được đồng bộ lại.</p>}
+            {listing.nearbyPlaces.length > 0
+              ? <ul className="listing-nearby-places">{listing.nearbyPlaces.map(place => <li key={place.id}>
+                <div><strong>{place.name}</strong><span>{place.category === 'education' ? 'Trường học / đại học' : 'Bách Hóa Xanh'}</span></div>
+                <small>{place.distanceKm} km{place.address ? ` · ${place.address}` : ''}</small>
+              </li>)}</ul>
+              : listing.nearbyCategoryStatuses.length === 0 && <p>{listing.nearbySyncStatus === 'synced'
+                ? 'Không tìm thấy địa điểm gần trong bán kính 2 km.'
+                : listing.nearbySyncStatus === 'pending_sync'
+                  ? 'Đang chờ đồng bộ thông tin địa điểm gần.'
+                  : 'Thông tin địa điểm gần chưa được đồng bộ.'}</p>}
+            {listing.nearbyCategoryStatuses.filter(result => result.status === 'no_locations').map(result => <p className="nearby-empty-category" key={result.category}>
+              {result.category === 'education' ? 'Không tìm thấy trường học/đại học' : 'Không tìm thấy Bách Hóa Xanh'} trong bán kính 2 km.
+            </p>)}
+            <p className="nearby-source">Nguồn dữ liệu: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>.</p>
+          </section>
         </div>
         <aside className="listing-detail-aside"><h2>Thông tin phòng</h2><p>Giá thuê theo tháng</p><strong>{formatPrice(listing.price)}</strong><p>Diện tích: {listing.areaM2} m²</p><Link className="primary-button" to="/search">Xem các phòng khác</Link></aside>
       </div>

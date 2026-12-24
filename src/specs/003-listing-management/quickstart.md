@@ -6,6 +6,8 @@
 
 **API Contract**: [contracts/listing-management-api.md](./contracts/listing-management-api.md)
 
+**Admin Moderation API**: [contracts/admin-moderation-api.md](./contracts/admin-moderation-api.md)
+
 **Data model**: [data-model.md](./data-model.md)
 
 This guide documents runnable validation scenarios that prove the Comprehensive Listing Management feature behaves correctly end-to-end, maintaining data integrity, ownership isolation, and moderation lifecycle invariants.
@@ -31,12 +33,27 @@ This guide documents runnable validation scenarios that prove the Comprehensive 
   JWT_SECRET=roomify-dev-secret-key-32-bytes-long-123456
   ```
 
+Nearby education and Bach Hoa Xanh data is queried from the public OpenStreetMap
+Overpass API by the backend; no API key or billing account is required. Results
+are limited to 2 km and stored locally at approval so listing-detail views do
+not make external requests. OpenStreetMap data can be incomplete; public
+Overpass availability is best-effort and retries are available from Admin.
+Attribute OpenStreetMap contributors wherever the nearby data is shown.
+
 Run schema check and migrations against the isolated Roomify-Test project:
 ```powershell
 cd backend
 npm.cmd run db:check:test
 npm.cmd run migrate:test
 ```
+Migration `1700000007000_listing_moderation_nearby_sync` adds nearby-sync state,
+place addresses, and retrieval timestamps. Apply it to the intended application
+and test databases before using the moderation endpoints.
+Migration `1700000008000_nearby_place_category_results` records whether each
+nearby category returned places or had no results, so public listing details can
+report empty categories accurately.
+Migration `1700000011000_nearby_place_source_id` adds a provider-neutral source
+identifier and preserves existing external IDs.
 
 ---
 

@@ -7,6 +7,7 @@ import MyListingsPage from './pages/MyListingsPage';
 import PostListingPage from './pages/PostListingPage';
 import EditListingPage from './pages/EditListingPage';
 import AdminDashboardPage from './pages/AdminDashboardPage';
+import AdminModerationPage from './pages/AdminModerationPage';
 import BecomeLandlordPage from './pages/BecomeLandlordPage';
 import SearchPage from './pages/SearchPage';
 import ListingDetailPage from './pages/ListingDetailPage';
@@ -98,6 +99,16 @@ function AppShell() {
           <ProtectedRoute>
             <RoleRoute allowedRoles={['admin']} redirectTo="/dashboard">
               <AdminDashboardPage />
+            </RoleRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/moderation"
+        element={
+          <ProtectedRoute>
+            <RoleRoute allowedRoles={['admin']} redirectTo="/dashboard">
+              <AdminModerationPage />
             </RoleRoute>
           </ProtectedRoute>
         }

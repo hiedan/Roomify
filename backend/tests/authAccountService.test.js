@@ -39,7 +39,8 @@ test('registers only an active tenant with normalized input and an exact string 
   expect(client.query.mock.calls.at(-1)).toEqual(['COMMIT']);
   expect(client.release).toHaveBeenCalledTimes(1);
   expect(result).toEqual({
-    user: { id: ROW.id, fullName: ROW.full_name, email: ROW.email, role: ROW.role, isActive: true },
+    user: { id: ROW.id, fullName: ROW.full_name, email: ROW.email, phone: ROW.phone,
+      role: ROW.role, isActive: true },
     token: 'synthetic-session', expiresIn: 3600,
   });
 });
@@ -124,7 +125,8 @@ test('normalizes login email, compares the original password and returns a safe 
   expect(auth.verifyPassword).toHaveBeenCalledWith(INPUT.password, ROW.password_hash);
   expect(auth.issueToken).toHaveBeenCalledWith(expect.objectContaining({ id: ROW.id }), true);
   expect(result.user).toEqual({
-    id: ROW.id, fullName: ROW.full_name, email: ROW.email, role: ROW.role, isActive: true,
+    id: ROW.id, fullName: ROW.full_name, email: ROW.email, phone: ROW.phone,
+    role: ROW.role, isActive: true,
   });
 });
 

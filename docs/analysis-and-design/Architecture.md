@@ -18,10 +18,10 @@ The following technologies are evidenced by the current source code and dependen
 |---|---|---|
 | Web frontend | React 18, JavaScript, Vite 5 | Renders the Roomify user interface. Vite serves the development application on port `5173` and proxies `/api/v1` requests to the backend during local development. |
 | Client-side routing | React Router 6 | Provides navigation between the frontend pages and protected role-based routes. |
-| Interactive map & geocoding | Leaflet 1.9, OpenStreetMap Tile Server, Nominatim API | Renders interactive map selection, draggable coordinate pins, address search, and reverse geocoding in `MapLocationPicker.jsx`. |
+| Maps, geocoding & nearby places | Leaflet 1.9, OpenStreetMap Tile Server, Nominatim API, Overpass API | Renders interactive map selection and geocoding; the backend retrieves nearby education and store POIs from Overpass during moderation/resync. |
 | Shared administrative-location catalog | `shared/vietnam-administrative-units.json` | Provides the province and ward codes and labels used by the search UI and listing-location display; the backend uses it to validate search filters. |
 | Backend API | Node.js, Express 4, JavaScript | Provides the JSON REST API under `/api/v1`, including authentication, administrator, listing, and landlord-request routes. |
-| Input validation | Zod | Validates backend request data where defined by the services. |
+| Input validation and uploads | Zod, Multer | Validates backend request data and handles bounded in-memory identity-photo uploads for landlord applications. |
 | Database access | PostgreSQL with `pg` | The backend uses a PostgreSQL connection pool and parameterized queries. Database migrations are managed with `node-pg-migrate`. |
 | Managed database service | Supabase PostgreSQL + PostGIS | The backend configuration validates Supabase Direct or Session Pooler connection URLs, uses verified TLS, and stores spatial coordinates (`geography(Point, 4326)`) via PostGIS. Runtime and test projects are configured separately. |
 | Authentication | JSON Web Tokens (`jsonwebtoken`) and `bcryptjs` | The API issues and validates JWTs; passwords are hashed and verified with bcrypt. Authentication is implemented in the Roomify backend rather than delegated to an external identity provider. |
@@ -32,8 +32,9 @@ The following technologies are evidenced by the current source code and dependen
 
 **Performed by:** Nguyễn Hữu Nghĩa | **Reviewed by:** Đỗ Quốc Đại | **Edited by:** Nguyễn Hữu Nghĩa  
 
-- The browser frontend sends JSON HTTP requests to the backend under `/api/v1`. Authentication requests use bearer tokens where required.
+- The browser frontend sends JSON HTTP requests to the backend under `/api/v1`, with multipart form data for landlord identity-document submission. Authentication requests use bearer tokens where required.
 - For interactive map selection, the browser frontend communicates directly over HTTPS with OpenStreetMap Tile Server (`tile.openstreetmap.org`) and OpenStreetMap Nominatim API (`nominatim.openstreetmap.org`).
+- During listing approval or Admin resync, the backend sends the listing coordinates to the public OpenStreetMap Overpass API (`overpass-api.de`) to retrieve nearby POIs. Results are persisted; public listing detail requests read the local database instead of calling Overpass.
 - During local development, Vite proxies `/api/v1` to the backend at `http://127.0.0.1:3000`. This is a development configuration, not a production hosting decision.
 - The backend connects to Supabase PostgreSQL over TLS on port `5432`, using either the Direct endpoint or Session Pooler. Production hosting for the web frontend and API has not been confirmed in the inspected repository.
 - Database and token secrets are supplied through environment configuration. Environment files containing real credentials must not be committed or included in the submission package.
@@ -56,7 +57,7 @@ flowchart LR
     end
 
     Supabase[("Supabase PostgreSQL + PostGIS<br/>Managed relational and spatial database")]
-    OpenStreetMap["OpenStreetMap Services<br/>Tile Server and Nominatim API"]
+    OpenStreetMap["OpenStreetMap Services<br/>Tile Server, Nominatim, and Overpass APIs"]
 
     Visitor -->|"Uses web interface; registration and login"| System
     Tenant -->|"Uses web interface and authenticated API"| System
@@ -78,7 +79,7 @@ flowchart LR
 | Landlord | A signed-in user with the landlord role. Landlords use Roomify's landlord-facing listing functionality. Access to protected listing operations is checked by the backend. |
 | Administrator | A signed-in user with the administrator role. Administrators can use protected account-management and landlord-request review operations. |
 | Supabase PostgreSQL + PostGIS | An externally managed database service. The Roomify backend reads and writes persistent application and PostGIS spatial data through PostgreSQL connections protected by verified TLS. |
-| OpenStreetMap Services | External map and geocoding services (`Tile Server` and `Nominatim API`) queried over HTTPS by the frontend map picker for map tiles, address search, and reverse geocoding. |
+| OpenStreetMap Services | External map, geocoding, and nearby-place services (`Tile Server`, `Nominatim API`, and `Overpass API`) queried over HTTPS by the frontend map picker and backend UC-21 synchronization. |
 
 ### 2.3 Diagram Notes and Scope
 
@@ -137,7 +138,7 @@ flowchart TB
   - Delivers the client-side Single Page Application running inside the user's browser across all implemented functional areas:
     - **Authentication and Role-Aware Session Management:** Registration (`/register`), login (`/login`), logout, JWT token persistence (`sessionStorage` / `localStorage`), cross-tab logout synchronization, and protected route guards (`ProtectedRoute`, `RoleRoute`) via `AuthContext`.
     - **Tenant and Landlord Access Requests:** Personal dashboard (`/dashboard`) and landlord application workflow (`/become-landlord`).
-    - **Administrator Portal:** User lookup, role/status updates, and landlord request review queue (`/admin`).
+    - **Administrator Portal (UC-22 to UC-26):** Searchable, filterable, paginated user-account management with summary metrics, role/status updates and lock reasons; administrator accounts remain protected. Locking an account revokes its prior sessions. The portal also includes the landlord request review queue and protected identity-document inspection (`/admin`).
     - **Public Listing Search and Details (FG1):** Keyword search across title/address/district and UI filters for province/city, ward/commune/special zone, room type, price, area, and amenities (`/search`), plus approved listing detail view (`/listings/:id`).
     - **Comprehensive Listing Management (FG2 — UC-13 to UC-17):** Landlord listing portfolio dashboard with moderation status tabs and summary counters (`/landlord/listings`), listing creation form (`/landlord/listings/create`), listing editor with automatic re-moderation notice (`/landlord/listings/:id/edit`), permanent deletion confirmation dialog (`DeleteListingModal`), and interactive map pinpointing (`MapLocationPicker`).
 - **Technology / Framework Used:**
@@ -153,9 +154,9 @@ flowchart TB
 
 - **Responsibility and Services Provided:**
   - Acts as the central application server enforcing business logic, input validation, authentication, authorization, and transactional database persistence under `/api/v1`:
-    - **Health & Authentication (`/api/v1/health`, `/api/v1/auth`):** Exposes `GET /api/v1/health` along with `/register`, `/login`, `/me`, and `/logout` under `/api/v1/auth`; hashes passwords using `bcryptjs` and issues/verifies HS256 JWT tokens.
-    - **Access Control Middlewares:** Verifies live database account state (`requireAuth`), role permissions (`requireRole`, `requireAdmin`), and resource ownership (`requireOwnership`).
-    - **Administration & Landlord Requests (`/api/v1/admin`, `/api/v1/landlord-requests`):** Handles user lookup, role/active-status updates with audit logging, and landlord request submission/review.
+    - **Health & Authentication (`/api/v1/health`, `/api/v1/auth`):** Exposes `GET /api/v1/health` along with `/register`, `/login`, `/me`, and `/logout` under `/api/v1/auth`; hashes passwords using `bcryptjs` and issues/verifies HS256 JWT tokens with a database-backed session version.
+    - **Access Control Middlewares:** Verifies live database account state and token session version (`requireAuth`), role permissions (`requireRole`, `requireAdmin`), and resource ownership (`requireOwnership`).
+    - **Administration & Landlord Requests (`/api/v1/admin`, `/api/v1/landlord-requests`):** Provides searchable/filterable/paginated account management, role/status updates, lock-reason audit logging and session revocation, plus multipart landlord-request submission and Admin-only identity-document review.
     - **Public Search & Listing Management (`/api/v1/listings`):** Exposes `GET /filters`, `GET /`, `POST /`, `GET /mine`, `GET /mine/:id`, `GET /:id`, `PATCH /:id`, and `DELETE /:id`. Search validates district, province and ward codes, room type, price, area, and amenity filters. Listing writes use strict `camelCase` Zod validation, ownership checks, pessimistic row-level locking (`SELECT ... FOR UPDATE`), PostGIS spatial point construction (`ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography`), transactional image/amenity updates, and moderation reset to `pending` upon substantive edits.
 - **Technology / Framework Used:**
   - Node.js (CommonJS), `express` (`^4.21.2`), `zod` (`^3.24.1`), `jsonwebtoken` (`^9.0.3`), `bcryptjs` (`^3.0.3`), and `pg` (`^8.13.1`), with `dotenv` (`^16.4.7`) for environment loading.
@@ -169,9 +170,10 @@ flowchart TB
 
 | External System | Role in Container Architecture | Communication & Integration Notes |
 |---|---|---|
-| **Supabase PostgreSQL + PostGIS** | External managed relational and geospatial database storing `users`, `listings` (including nullable `province_code` and `ward_code`), `listing_images`, `room_types`, `amenities`, `listing_amenities`, `nearby_places`, `favorites`, `landlord_requests`, and `admin_action_audits`. | Accessed exclusively by the Backend REST API Server over PostgreSQL wire protocol with verified TLS on port `5432`. Direct client-side Supabase Data API access is revoked (`1700000003000_supabase_backend_only.js`). |
+| **Supabase PostgreSQL + PostGIS** | External managed relational and geospatial database storing `users`, `listings` (including nullable `province_code` and `ward_code`), `listing_images`, `room_types`, `amenities`, `listing_amenities`, `nearby_places`, `favorites`, `landlord_requests` (including identity photos as `BYTEA`), and `admin_action_audits`. | Accessed exclusively by the Backend REST API Server over PostgreSQL wire protocol with verified TLS on port `5432`. Admin-only API routes expose identity documents; direct client-side Supabase Data API access is revoked (`1700000003000_supabase_backend_only.js`). |
 | **OpenStreetMap Tile Server** | External public map tile CDN providing base map imagery inside `MapLocationPicker`. | Accessed directly by the Web Application SPA over HTTPS (`GET` PNG tiles); no API key is required or stored in the backend. |
 | **OpenStreetMap Nominatim API** | External geocoding service used to search Vietnamese street/district queries and reverse-geocode dragged map pin coordinates. | Accessed directly by the Web Application SPA over HTTPS (`GET` JSON); includes client-side timeout and manual-input fallback so network latency never blocks listing submission. |
+| **OpenStreetMap Overpass API** | External OpenStreetMap data service providing nearby education and Bách Hóa Xanh POIs for UC-21. | Queried by the Backend REST API Server over HTTPS (`POST` Overpass QL) during listing approval or an Admin retry; requires no API key. Results are stored in PostgreSQL, and public listing pages show OpenStreetMap attribution. Public service availability and OSM coverage are best-effort. |
 
 ### 3.3 Consistency Notes with Level 1 & Source Code
 
@@ -288,7 +290,7 @@ flowchart TB
 | **Auth & Account Services** | `authService.js`, `authAccountService.js` | Handles user registration, login credential verification (`bcryptjs`), HS256 JWT issuance/verification (`jsonwebtoken`), and current-user profile retrieval. | Called by **Auth Controller** and **Auth Middleware**; reads/writes `users` via **Database Pool**. |
 | **Listing Management Service** | `listingService.js` | Implements landlord listing CRUD (UC-13 to UC-17): strict `zod` payload validation, PostGIS `ST_SetSRID(ST_MakePoint(lng, lat), 4326)::geography` creation, transactional image/amenity syncing, `SELECT ... FOR UPDATE` row locking, no-op update detection, and automatic moderation reset (`status = 'pending'`, `reject_reason = NULL`). | Called by **Listing Controller**; executes multi-statement SQL transactions via **Database Pool**. |
 | **Listing Search Service** | `listingSearchService.js`, `shared/vietnam-administrative-units.json` | Implements public room search and filtering (keyword, district, province, ward, room type, price, area, amenities), validates location codes against the shared administrative-unit catalog, provides filter metadata, and retrieves approved listing details. | Called by **Listing Controller**; executes read-only parameterized queries via **Database Pool**. |
-| **Landlord Request & Admin Services** | `landlordRequestService.js`, `adminService.js` | Manages tenant-to-landlord upgrade applications, administrator approval/rejection workflows, user role/status updates, and `admin_action_audits` logging. | Called by **Landlord Request Controller** and **Admin Controller**; persists state via **Database Pool**. |
+| **Landlord Request & Admin Services** | `landlordRequestService.js`, `adminService.js` | Manages tenant-to-landlord upgrade applications, administrator approval/rejection workflows, paginated account search, user role/status updates, lock reasons, session revocation, and `admin_action_audits` logging. | Called by **Landlord Request Controller** and **Admin Controller**; persists state via **Database Pool**. |
 | **Database Pool & Shared Utilities** | `db.js`, `databaseConfig.js`, `AppError.js`, `response.js`, `databaseId.js` | Manages the `pg` connection pool (`search_path=public,extensions`), validates Supabase Direct/Session Pooler URLs and TLS certificates, and provides shared error/response/UUID helpers. | Used by all **Services**, **Controllers**, and **Middlewares**; communicates directly with **Supabase PostgreSQL + PostGIS**. |
 
 ---
@@ -383,7 +385,7 @@ flowchart TB
 | **Public Search & Detail Pages** | `SearchPage.jsx`, `ListingDetailPage.jsx` | Provides multi-criteria room search/filtering (FG1), including province and ward filters, and displays approved listing details, photos, amenities, and location. | Uses `ListingLayout.jsx` and `ListingPhoto.jsx`; fetches data via **Public Listing API Client** and reads province/ward labels from the shared administrative-unit catalog. |
 | **Tenant & Application Pages** | `DashboardPage.jsx`, `BecomeLandlordPage.jsx`, `hooks/useLandlordApplication.js` | Displays personal dashboard and lets tenants submit and track landlord upgrade requests. | Uses `AppLayout.jsx` and `LandlordApplicationStatus.jsx`; calls **Auth API Client**. |
 | **Landlord Listing Management Pages** | `LandlordDashboardPage.jsx`, `MyListingsPage.jsx`, `PostListingPage.jsx`, `EditListingPage.jsx` | Implements FG2 (UC-13 to UC-17): landlord portfolio overview, status-tabbed listing table with rejection reasons, create/edit listing workflows, and delete triggers. | Composes `ListingForm.jsx`, `MapLocationPicker.jsx`, and `DeleteListingModal.jsx`; calls **Listing Management API Client** and **Public Listing API Client**. |
-| **Admin Portal Page** | `AdminDashboardPage.jsx` | Allows administrators to search users, update roles/account status, and approve or reject landlord requests. | Composes `AdminLandlordRequests.jsx` and `AppLayout.jsx`; calls **Admin API Client**. |
+| **Admin Portal Page** | `AdminDashboardPage.jsx`, `AdminAccountManagement.jsx` | Allows administrators to search/filter/page through accounts, view metrics, update roles/status with confirmations and lock reasons, and approve or reject landlord requests. Admin accounts are visible but protected from edits. | Composes `AdminLandlordRequests.jsx` and `AppLayout.jsx`; calls **Admin API Client**. |
 | **Listing & Map UI Components** | `ListingForm.jsx`, `MapLocationPicker.jsx`, `DeleteListingModal.jsx`, `ListingPhoto.jsx` | Reusable domain components for listing form input/validation, interactive Leaflet map pinpointing with address search/reverse geocoding, deletion confirmation, and image rendering. | Embedded in **Landlord** and **Search Pages**; `MapLocationPicker.jsx` communicates directly with **OpenStreetMap Tile Server** and **Nominatim API**. |
 | **Administrative Location Catalog** | `shared/vietnam-administrative-units.json`, `components/listingLocation.js` | Supplies province/ward options to public search and formats verified administrative codes for listing location display. Listing create/update forms currently capture address, district, and map coordinates, but do not save province/ward codes. | Used by **Public Search & Detail Pages**; the backend separately validates province/ward search codes against the same JSON catalog. |
 | **Frontend API Client Layer** | `authApi.js`, `listingApi.js`, `listingManagementApi.js`, `adminApi.js` | Encapsulates `fetch` calls to `/api/v1/*`, attaches `Authorization: Bearer <token>` headers, and parses Roomify's standardized JSON response envelope. | Called by **Feature Page Components** and **Authentication Context**; sends HTTP/HTTPS requests to **Backend REST API Server**. |

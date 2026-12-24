@@ -33,8 +33,13 @@ async function account(role = 'tenant', isActive = true, id = null) {
   );
   ids.push(rows[0].id);
   if (role === 'tenant') {
-    await query(`INSERT INTO landlord_requests (user_id, contact_name, phone, property_address)
-      VALUES ($1, 'Synthetic Applicant', '0901234567', 'Synthetic property address')`, [rows[0].id]);
+    const photo = Buffer.from([0xff, 0xd8, 0xff, 0x10]);
+    await query(`INSERT INTO landlord_requests
+      (user_id, contact_name, phone, property_address, citizen_id, permanent_address,
+       id_front_image, id_front_image_mime, id_back_image, id_back_image_mime)
+      VALUES ($1, 'Synthetic Applicant', '0901234567', 'Synthetic property address',
+        '012345678901', '123 Synthetic Street', $2, 'image/jpeg', $2, 'image/jpeg')`,
+    [rows[0].id, photo]);
   }
   return { ...rows[0], token: auth.issueToken(rows[0]).token };
 }
@@ -52,7 +57,7 @@ function expectError(res, status, code) {
 
 async function audits(target) {
   return (await query(
-    `SELECT actor_user_id, target_user_id, action_type, previous_value, new_value, created_at
+    `SELECT actor_user_id, target_user_id, action_type, previous_value, new_value, reason, created_at
      FROM admin_action_audits WHERE target_user_id = $1 ORDER BY id`, [target.id]
   )).rows;
 }
@@ -145,7 +150,7 @@ test.each([
   if (kind === 'invalid-token') actor = { token: 'invalid-token' };
   else if (kind !== 'guest') actor = await account(kind === 'inactive-admin' ? 'admin' : kind, kind !== 'inactive-admin');
   expectError(await patch(actor, target, 'role', { role: 'landlord' }), status, code);
-  expectError(await patch(actor, target, 'status', { isActive: false }), status, code);
+  expectError(await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' }), status, code);
   expect(await state(target)).toEqual({ role: 'tenant', is_active: true });
   expect(await audits(target)).toHaveLength(0);
 });
@@ -162,7 +167,8 @@ test.each([{}, { role: 'admin' }, { role: 'guest' }, { role: 1 }, { role: null }
 );
 
 test.each([{}, { isActive: 'false' }, { isActive: 0 }, { isActive: null }, { isActive: [] },
-  { isActive: {} }, { isActive: false, role: 'tenant' }, { is_active: false }])(
+  { isActive: {} }, { isActive: false }, { isActive: false, reason: 'Policy violations', role: 'tenant' },
+  { is_active: false }])(
   'status payload requires a strict boolean field', async (body) => {
     const actor = await account('admin');
     const target = await account();
@@ -177,7 +183,7 @@ test.each(['0', '-1', '01', 'not-an-id', '9223372036854775808', "1' OR 1=1 --"])
     const actor = await account('admin');
     const target = await account();
     expectError(await patch(actor, id, 'role', { role: 'landlord' }), 400, 'VALIDATION_ERROR');
-    expectError(await patch(actor, id, 'status', { isActive: false }), 400, 'VALIDATION_ERROR');
+    expectError(await patch(actor, id, 'status', { isActive: false, reason: 'Repeated policy violations' }), 400, 'VALIDATION_ERROR');
     expect(await state(target)).toEqual({ role: 'tenant', is_active: true });
     expect(await audits(target)).toHaveLength(0);
   }
@@ -188,7 +194,7 @@ test('missing target is NOT_FOUND for both admin operations', async () => {
   const target = await account();
   await query('DELETE FROM users WHERE id = $1', [target.id]);
   expectError(await patch(actor, target, 'role', { role: 'landlord' }), 404, 'NOT_FOUND');
-  expectError(await patch(actor, target, 'status', { isActive: false }), 404, 'NOT_FOUND');
+  expectError(await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' }), 404, 'NOT_FOUND');
   expect(await audits(target)).toHaveLength(0);
 });
 
@@ -197,7 +203,7 @@ test('admin targets, the requesting admin itself, and non-admin self-escalation 
   const otherAdmin = await account('admin');
   for (const target of [actor, otherAdmin]) {
     expectError(await patch(actor, target, 'role', { role: 'tenant' }), 403, 'FORBIDDEN');
-    expectError(await patch(actor, target, 'status', { isActive: false }), 403, 'FORBIDDEN');
+    expectError(await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' }), 403, 'FORBIDDEN');
     expectError(await patch(actor, target, 'status', { isActive: true }), 403, 'FORBIDDEN');
     expect(await state(target)).toEqual({ role: 'admin', is_active: true });
     expect(await audits(target)).toHaveLength(0);
@@ -213,11 +219,12 @@ test.each(['role', 'status'])('real PostgreSQL audit failure rolls back %s', asy
   jest.spyOn(console, 'error').mockImplementation(() => {});
   interceptTransaction({ transformQuery: (sql, params, actual) => {
     if (sql.includes('INSERT INTO admin_action_audits')) {
-      return actual(sql, [...params.slice(0, 4), 'invalid-audit-value']);
+      return actual(sql, [...params.slice(0, 4), 'invalid-audit-value', params[5]]);
     }
     return actual(sql, params);
   } });
-  const res = await patch(actor, target, kind, kind === 'role' ? { role: 'landlord' } : { isActive: false });
+  const res = await patch(actor, target, kind, kind === 'role' ? { role: 'landlord' }
+    : { isActive: false, reason: 'Repeated policy violations' });
   expectError(res, 500, 'INTERNAL');
   expect(await state(target)).toEqual({ role: 'tenant', is_active: true });
   expect(await audits(target)).toHaveLength(0);
@@ -231,7 +238,8 @@ test.each(['role', 'status'])('real PostgreSQL mutation failure leaves no %s suc
     if (sql.startsWith('UPDATE users')) return actual(sql, [kind === 'role' ? 'invalid-role' : null, params[1]]);
     return actual(sql, params);
   } });
-  expectError(await patch(actor, target, kind, kind === 'role' ? { role: 'landlord' } : { isActive: false }), 500, 'INTERNAL');
+  expectError(await patch(actor, target, kind, kind === 'role' ? { role: 'landlord' }
+    : { isActive: false, reason: 'Repeated policy violations' }), 500, 'INTERNAL');
   expect(await state(target)).toEqual({ role: 'tenant', is_active: true });
   expect(await audits(target)).toHaveLength(0);
 });
@@ -258,7 +266,7 @@ test.each([['promoted-admin', 403, 'FORBIDDEN'], ['deleted', 404, 'NOT_FOUND']])
     interceptTransaction({ beforeConnect: () => kind === 'deleted'
       ? query('DELETE FROM users WHERE id = $1', [target.id])
       : query("UPDATE users SET role = 'admin' WHERE id = $1", [target.id]) });
-    expectError(await patch(actor, target, 'status', { isActive: false }), status, code);
+    expectError(await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' }), status, code);
     if (kind !== 'deleted') expect(await state(target)).toEqual({ role: 'admin', is_active: true });
     expect(await audits(target)).toHaveLength(0);
   }
@@ -269,7 +277,7 @@ test('concurrent role/status changes serialize and commit both distinct audit re
   const target = await account();
   const results = await Promise.all([
     patch(actor, target, 'role', { role: 'landlord' }),
-    patch(actor, target, 'status', { isActive: false }),
+    patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' }),
   ]);
   expect(results.map(res => res.status)).toEqual([200, 200]);
   expect(results.every(res => res.body.data.changed === true)).toBe(true);
@@ -295,7 +303,7 @@ test('disable/enable audits preserve identity and every owned/history fixture wh
     [listingId, 'school', 'Synthetic nearby place', 100]);
   await query('INSERT INTO favorites (user_id, listing_id) VALUES ($1, $2)', [target.id, listingId]);
   const snapshot = async () => {
-    const user = (await query("SELECT to_jsonb(u) - 'is_active' AS row FROM users u WHERE id = $1", [target.id])).rows;
+    const user = (await query("SELECT to_jsonb(u) - 'is_active' - 'session_version' AS row FROM users u WHERE id = $1", [target.id])).rows;
     const listing = (await query('SELECT * FROM listings WHERE id = $1', [listingId])).rows;
     const images = (await query('SELECT * FROM listing_images WHERE listing_id = $1 ORDER BY id', [listingId])).rows;
     const amenities = (await query('SELECT * FROM listing_amenities WHERE listing_id = $1', [listingId])).rows;
@@ -306,14 +314,14 @@ test('disable/enable audits preserve identity and every owned/history fixture wh
   const before = await snapshot();
   const expiresBefore = auth.verifyToken(target.token).exp;
   const issue = jest.spyOn(auth, 'issueToken');
-  const disabled = await patch(actor, target, 'status', { isActive: false });
+  const disabled = await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' });
   expect(disabled.status).toBe(200);
   expect(disabled.body.data.user.isActive).toBe(false);
-  expectError(await api.get('/api/v1/auth/me').set('Authorization', `Bearer ${target.token}`), 403, 'INACTIVE_ACCOUNT');
+  expectError(await api.get('/api/v1/auth/me').set('Authorization', `Bearer ${target.token}`), 401, 'UNAUTHORIZED');
   expectError(await api.post('/api/v1/auth/login').send({ email: target.email, password: PASSWORD }), 403, 'INACTIVE_ACCOUNT');
   expect(issue).not.toHaveBeenCalled();
   expect((await snapshot()) === before).toBe(true);
-  const repeatedDisable = await patch(actor, target, 'status', { isActive: false });
+  const repeatedDisable = await patch(actor, target, 'status', { isActive: false, reason: 'Repeated policy violations' });
   expect(repeatedDisable.status).toBe(200);
   expect(repeatedDisable.body.data.changed).toBe(false);
   expect(await audits(target)).toHaveLength(1);
@@ -321,14 +329,15 @@ test('disable/enable audits preserve identity and every owned/history fixture wh
   expect(enabled.status).toBe(200);
   expect(enabled.body.data.user).toEqual({ id: target.id, fullName: target.full_name, email: target.email, role: 'landlord', isActive: true });
   expect((await snapshot()) === before).toBe(true);
-  expect((await api.get('/api/v1/auth/me').set('Authorization', `Bearer ${target.token}`)).status).toBe(200);
+  expectError(await api.get('/api/v1/auth/me').set('Authorization', `Bearer ${target.token}`), 401, 'UNAUTHORIZED');
   expect(auth.verifyToken(target.token).exp).toBe(expiresBefore);
   expect(issue).not.toHaveBeenCalled();
   expect((await api.post('/api/v1/auth/login').send({ email: target.email, password: PASSWORD })).status).toBe(200);
   expect(issue).toHaveBeenCalledTimes(1);
   const rows = await audits(target);
-  expect(rows.map(row => [row.action_type, row.previous_value, row.new_value])).toEqual([
-    ['account_disable', 'true', 'false'], ['account_enable', 'false', 'true'],
+  expect(rows.map(row => [row.action_type, row.previous_value, row.new_value, row.reason])).toEqual([
+    ['account_disable', 'true', 'false', 'Repeated policy violations'],
+    ['account_enable', 'false', 'true', null],
   ]);
 });
 
@@ -338,7 +347,7 @@ test('migration stores only audited metadata, constrains values and retains refe
   const columns = (await query(
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'admin_action_audits' ORDER BY ordinal_position"
   )).rows.map(row => row.column_name);
-  expect(columns).toEqual(['id', 'actor_user_id', 'target_user_id', 'action_type', 'previous_value', 'new_value', 'created_at']);
+  expect(columns).toEqual(['id', 'actor_user_id', 'target_user_id', 'action_type', 'previous_value', 'new_value', 'created_at', 'reason']);
   await expect(query(
     `INSERT INTO admin_action_audits (actor_user_id, target_user_id, action_type, previous_value, new_value)
      VALUES ($1, $2, 'role_change', 'tenant', 'tenant')`, [actor.id, target.id]

@@ -118,12 +118,14 @@ describe('JWT helpers', () => {
     expect(jwt.verify(session.token, SECRET, { algorithms: ['HS256'] })).toEqual({
       sub: USER.id,
       role: USER.role,
+      ver: '0',
       iat: NOW,
       exp: NOW + expiresIn,
     });
     expect(verifyToken(session.token)).toEqual({
       sub: USER.id,
       role: USER.role,
+      sessionVersion: '0',
       iat: NOW,
       exp: NOW + expiresIn,
     });
@@ -141,7 +143,18 @@ describe('JWT helpers', () => {
       algorithm: 'none',
     });
     const { token } = issueToken(user);
-    expect(jwt.decode(token)).toEqual({ sub: USER.id, role: USER.role, iat: NOW, exp: NOW + 3600 });
+    expect(jwt.decode(token)).toEqual({ sub: USER.id, role: USER.role, ver: '0', iat: NOW, exp: NOW + 3600 });
+  });
+
+  test('includes exact BIGINT session versions and accepts legacy tokens as version zero', () => {
+    const issued = issueToken({ ...USER, session_version: '9223372036854775807' });
+    expect(jwt.decode(issued.token).ver).toBe('9223372036854775807');
+    expect(verifyToken(issued.token).sessionVersion).toBe('9223372036854775807');
+    expect(verifyToken(signClaims()).sessionVersion).toBe('0');
+  });
+
+  test.each([null, 1, '01', '-1', 'not-a-version'])('rejects malformed session version claims: %p', version => {
+    expect(() => verifyToken(signClaims({ ver: version }))).toThrow(expect.objectContaining(unauthorizedError));
   });
 
   test.each(['tenant', 'landlord', 'admin'])('preserves the %s role snapshot without DB access', (role) => {
@@ -219,8 +232,10 @@ describe('JWT helpers', () => {
     config.jwtSecret = secret;
     const { token } = issueToken(USER);
     const claims = jwt.verify(token, secret, { algorithms: ['HS256'] });
-    expect(claims).toEqual({ sub: USER.id, role: USER.role, iat: NOW, exp: NOW + 3600 });
-    expect(verifyToken(token)).toEqual(claims);
+    expect(claims).toEqual({ sub: USER.id, role: USER.role, ver: '0', iat: NOW, exp: NOW + 3600 });
+    expect(verifyToken(token)).toEqual({
+      sub: USER.id, role: USER.role, sessionVersion: '0', iat: NOW, exp: NOW + 3600,
+    });
   });
 
   test('supports a key generated from 32 random bytes encoded as hex', () => {
