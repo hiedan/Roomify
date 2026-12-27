@@ -38,7 +38,7 @@ export default function LoginPage() {
           <input type="checkbox" checked={form.rememberMe} disabled={loading}
             onChange={event => setForm({ ...form, rememberMe: event.target.checked })} />Ghi nhớ đăng nhập
         </label>
-        <button type="button" className="link-button" disabled title="Khôi phục mật khẩu chưa khả dụng">Quên mật khẩu?</button>
+        <Link to="/forgot-password" className="link-button">Quên mật khẩu?</Link>
       </div>
       <button type="submit" className="primary-button" disabled={loading}>
         {loading ? 'Đang đăng nhập...' : 'Đăng nhập'}<Icon name="arrow" size={18} />

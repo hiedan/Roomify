@@ -2,6 +2,7 @@
 module.exports = {
   testEnvironment: 'node',
   testMatch: [
+    '<rootDir>/tests/avatar.test.js',
     '<rootDir>/tests/authService.test.js',
     '<rootDir>/tests/authMiddleware.test.js',
     '<rootDir>/tests/authRole.test.js',

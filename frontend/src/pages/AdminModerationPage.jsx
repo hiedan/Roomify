@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { PortalLayout } from '../components/AppLayout';
 import Icon from '../components/Icon';
+import { apiErrorMessage } from '../utils/apiErrorMessage';
 
 const statusNames = { pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối' };
 const rejectionCategories = [
@@ -17,6 +18,8 @@ function DecisionDialog({ listing, decision, onCancel, onConfirm, loading, error
   const [categories, setCategories] = useState([]);
   const [feedback, setFeedback] = useState('');
   const rejecting = decision === 'rejected';
+  const [submitted, setSubmitted] = useState(false);
+  const missingReason = submitted && (categories.length === 0 || feedback.trim().length < 10);
 
   useEffect(() => {
     const element = dialog.current;
@@ -33,6 +36,10 @@ function DecisionDialog({ listing, decision, onCancel, onConfirm, loading, error
   const submit = event => {
     event.preventDefault();
     if (loading) return;
+    if (rejecting && (categories.length === 0 || feedback.trim().length < 10)) {
+      setSubmitted(true);
+      return;
+    }
     onConfirm(rejecting ? { categories, feedback } : {});
   };
 
@@ -42,7 +49,7 @@ function DecisionDialog({ listing, decision, onCancel, onConfirm, loading, error
     <span className={`dialog-icon${rejecting ? ' is-danger' : ''}`}><Icon name={rejecting ? 'close' : 'shield'} size={24} /></span>
     <h2 id="moderation-dialog-title">{rejecting ? 'Từ chối tin đăng?' : 'Duyệt tin đăng?'}</h2>
     <p>{listing.title}</p>
-    <form onSubmit={submit} aria-busy={loading}>
+    <form onSubmit={submit} aria-busy={loading} noValidate>
       {rejecting
         ? <>
           <fieldset className="moderation-categories">
@@ -56,17 +63,20 @@ function DecisionDialog({ listing, decision, onCancel, onConfirm, loading, error
           </fieldset>
           <div className="field-group"><label htmlFor="moderation-feedback" className="field-label">Phản hồi chi tiết cho chủ trọ</label>
             <textarea id="moderation-feedback" className="select-input" rows={4} minLength={10} maxLength={350}
-              required value={feedback} disabled={loading} onChange={event => setFeedback(event.target.value)}
+              required value={feedback} aria-invalid={missingReason}
+              aria-describedby={missingReason ? 'moderation-reason-error' : undefined} disabled={loading} onChange={event => setFeedback(event.target.value)}
               placeholder="Nêu rõ nội dung cần chỉnh sửa (ít nhất 10 ký tự)" />
           </div>
-          {categories.length === 0 && <p className="field-hint">Chọn ít nhất một danh mục vi phạm.</p>}
+          {missingReason
+            ? <p id="moderation-reason-error" className="field-error" role="alert">Cần nhập lý do từ chối để chủ trọ biết cách chỉnh sửa tin đăng: chọn ít nhất một danh mục và viết phản hồi từ 10 ký tự.</p>
+            : categories.length === 0 && <p className="field-hint">Chọn ít nhất một danh mục vi phạm.</p>}
         </>
         : <p className="review-notice">Tin sẽ hiển thị công khai. Roomify sẽ tìm trường học và cửa hàng Bách Hóa Xanh gần vị trí bằng dữ liệu OpenStreetMap; nếu dịch vụ tạm thời không phản hồi, bạn có thể đồng bộ lại sau.</p>}
       {error && <p className="message error-message" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="secondary-button" onClick={close} disabled={loading} autoFocus>Hủy</button>
         <button type="submit" className={rejecting ? 'danger-button' : 'primary-button'}
-          disabled={loading || (rejecting && categories.length === 0)}>
+          disabled={loading}>
           {loading ? 'Đang xử lý...' : rejecting ? 'Xác nhận từ chối' : 'Xác nhận duyệt'}
         </button>
       </div>
@@ -184,7 +194,8 @@ export default function AdminModerationPage() {
     setActionLoading(true);
     setActionError('');
     try {
-      const result = await request(`/admin/listings/${encodeURIComponent(listing.id)}/${decision}`, {
+      const action = decision === 'approved' ? 'approve' : 'reject';
+      const result = await request(`/admin/listings/${encodeURIComponent(listing.id)}/${action}`, {
         method: 'POST',
         body,
       });
@@ -203,8 +214,13 @@ export default function AdminModerationPage() {
       }
       reload();
     } catch (err) {
-      setActionError(err.message || 'Không thể xử lý tin đăng.');
+      setActionError(apiErrorMessage(err, {
+        LISTING_ALREADY_REVIEWED: 'Tin này đã được quản trị viên khác xử lý. Hàng chờ đã được tải lại.',
+        VALIDATION_ERROR: 'Nội dung chưa hợp lệ. Phản hồi cần có ít nhất 10 ký tự.',
+      }));
       if (err.code === 'LISTING_ALREADY_REVIEWED') {
+        // Close the dialog too, or it reappears on the next listing the admin opens.
+        setDecision(null);
         setSelectedId(null);
         reload();
       }
@@ -260,7 +276,7 @@ export default function AdminModerationPage() {
             : `Không có tin đăng ${statusNames[filter].toLocaleLowerCase('vi')}.`}</p>
           : <div className="moderation-list">{listings.map(item => <article className={`moderation-item${selectedId === item.id ? ' is-selected' : ''}`} key={item.id}>
             <div><h3>{item.title}</h3><p>{item.landlord.fullName} · {item.landlord.email}</p>
-              <span>{Number(item.price).toLocaleString('vi-VN')} ₫/tháng · {new Date(item.createdAt).toLocaleString('vi-VN')}</span>
+              <span>#{item.id} · {Number(item.price).toLocaleString('vi-VN')} ₫/tháng · {new Date(item.createdAt).toLocaleString('vi-VN')}</span>
             </div>
             <button type="button" className="secondary-button" onClick={() => {
               setSelectedId(item.id); setActionError(''); setMessage('');

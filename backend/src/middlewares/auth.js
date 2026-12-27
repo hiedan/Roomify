@@ -23,7 +23,7 @@ async function requireAuth(req, _res, next) {
     }
 
     const { rows } = await query(
-      'SELECT id, full_name, email, phone, role, is_active, session_version FROM users WHERE id = $1',
+      'SELECT id, full_name, email, phone, role, is_active, session_version, avatar_url FROM users WHERE id = $1',
       [sub]
     );
     const user = rows[0];
@@ -44,6 +44,7 @@ async function requireAuth(req, _res, next) {
       phone: user.phone ?? null,
       role: user.role,
       isActive: user.is_active,
+      ...(user.avatar_url && { avatarUrl: user.avatar_url }),
     };
   } catch (err) {
     // Express 4 does not forward rejected async handlers automatically.

@@ -12,8 +12,10 @@ function AccountActionDialog({ action, saving, onCancel, onConfirm }) {
   const locking = action.type === 'lock';
 
   useEffect(() => {
-    dialog.current.showModal();
-    return () => dialog.current.close();
+    // React clears the ref before this cleanup runs, so hold on to the element.
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
   }, []);
 
   const cancel = () => {
@@ -85,6 +87,7 @@ export default function AdminAccountManagement({ refreshKey, onAccountChanged })
         setUsers(result.users);
         setSummary(result.summary);
         setPagination(result.pagination);
+        setPage(result.pagination.page); // The server clamps a page that no longer exists.
         setHasLoaded(true);
       })
       .catch(requestError => {

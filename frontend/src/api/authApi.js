@@ -61,14 +61,15 @@ export async function apiBlobRequest(path, { token, signal } = {}) {
   return response.blob();
 }
 
-function profile(data) {
+export function profile(data) {
   if (!data || typeof data.id !== 'string' || !/^[1-9][0-9]*$/.test(data.id) ||
       typeof data.fullName !== 'string' || !data.fullName || typeof data.email !== 'string' ||
       !['tenant', 'landlord', 'admin'].includes(data.role) || data.isActive !== true) {
     throw new ApiError('INVALID_RESPONSE', 'The server returned an invalid account.');
   }
   const { id, fullName, email, role, isActive } = data;
-  return { id, fullName, email, role, isActive };
+  return { id, fullName, email, role, isActive, phone: typeof data.phone === 'string' ? data.phone : '',
+    avatarUrl: typeof data.avatarUrl === 'string' && data.avatarUrl.startsWith('https://') ? data.avatarUrl : '' };
 }
 
 async function sessionRequest(path, payload, signal) {

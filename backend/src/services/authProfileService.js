@@ -47,7 +47,7 @@ async function updateProfile(userId, input) {
     const { rows } = await client.query(
       `UPDATE users SET ${columns.join(', ')}
        WHERE id = $${params.length}
-       RETURNING id, full_name, email, phone, role, is_active`,
+       RETURNING id, full_name, email, phone, role, is_active, avatar_url`,
       params
     );
     if (!rows[0]) throw new Error('Profile update did not return a row');

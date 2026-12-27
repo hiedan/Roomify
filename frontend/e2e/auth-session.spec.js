@@ -11,7 +11,7 @@ const KEY = 'roomify-auth-token';
 const testIdentityPhoto = Buffer.from([0xff, 0xd8, 0xff, 0x10]);
 
 function emailField(page) {
-  return page.locator('.user-card p').filter({ has: page.getByText('Email:', { exact: true }) });
+  return page.locator('#profile-email');
 }
 
 test.afterEach(async () => { await db.cleanup(); });
@@ -24,7 +24,7 @@ async function login(page, user, remember = false) {
   if (remember) await page.getByLabel('Ghi nhớ đăng nhập').check();
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page.getByRole('main', { name: 'Thông tin tài khoản' })).toBeVisible();
-  await expect(emailField(page)).toHaveText(`Email: ${user.email}`);
+  await expect(emailField(page)).toHaveValue(user.email);
 }
 async function lookupAccount(page, identifier) {
   await page.getByLabel('ID hoặc email người dùng', { exact: true }).fill(identifier);
@@ -56,7 +56,7 @@ test('standard login uses sessionStorage, clears older credentials and verifies 
   await page.reload();
   const response = await me;
   expect(!!response.request().headers().authorization?.startsWith('Bearer ')).toBe(true);
-  await expect(emailField(page)).toHaveText(`Email: ${user.email}`);
+  await expect(emailField(page)).toHaveValue(user.email);
 });
 
 test('remember-me survives closing and reopening a real Chromium process with its disk profile', async () => {
@@ -74,7 +74,7 @@ test('remember-me survives closing and reopening a real Chromium process with it
     const me = reopened.waitForResponse(res => res.url().endsWith('/auth/me') && res.status() === 200);
     await reopened.goto('/dashboard');
     await me;
-    await expect(emailField(reopened)).toHaveText(`Email: ${user.email}`);
+    await expect(emailField(reopened)).toHaveValue(user.email);
     await reopened.getByRole('button', { name: 'Đăng xuất' }).click();
     await expectSignedOut(reopened);
   } finally {
@@ -90,7 +90,7 @@ test('logout clears both stores/state; reload, back, direct navigation and subse
   await login(page, user);
   // Keep a genuine protected-document history entry to return to after logout.
   await page.goto('/dashboard?history=1');
-  await expect(emailField(page)).toHaveText(`Email: ${user.email}`);
+  await expect(emailField(page)).toHaveValue(user.email);
   const copiedToken = await page.evaluate(key => sessionStorage.getItem(key), KEY);
   await page.evaluate(key => {
     localStorage.setItem(key, 'stale-other-token');
@@ -214,7 +214,7 @@ for (const failure of ['network', 'FORBIDDEN']) {
     expect((await credentials(page)).session).toBe(true);
     await page.unroute('**/api/v1/auth/me');
     await page.getByRole('button', { name: 'Thử lại' }).click();
-    await expect(emailField(page)).toHaveText(`Email: ${user.email}`);
+    await expect(emailField(page)).toHaveValue(user.email);
   });
 }
 
@@ -247,11 +247,11 @@ test('real registration establishes only the returned one-hour tenant session', 
     await page.getByRole('button', { name: 'Đăng ký', exact: true }).click();
     const response = await created;
     expect(Object.keys(response.request().postDataJSON()).sort()).toEqual(['email', 'fullName', 'password']);
-    await expect(emailField(page)).toHaveText(`Email: ${email}`);
+    await expect(emailField(page)).toHaveValue(email);
     await expect(page.locator('.role-badge')).toHaveText('Người thuê');
     expect(await credentials(page)).toEqual({ session: true, local: false, cachedUser: false });
     await page.reload();
-    await expect(emailField(page)).toHaveText(`Email: ${email}`);
+    await expect(emailField(page)).toHaveValue(email);
     await page.getByRole('button', { name: 'Đăng xuất' }).click();
     await expectSignedOut(page);
   } finally {
@@ -679,9 +679,9 @@ test.describe('cross-tab logout', () => {
     const other = await context.newPage();
     if (remember) {
       await other.goto('/dashboard');
-      await expect(emailField(other)).toHaveText(`Email: ${user.email}`);
+      await expect(emailField(other)).toHaveValue(user.email);
     } else await login(other, user);
-    await expect(emailField(page)).toHaveText(`Email: ${user.email}`);
+    await expect(emailField(page)).toHaveValue(user.email);
     return other;
   }
 
@@ -749,14 +749,14 @@ test.describe('cross-tab logout', () => {
       // Marker left by the earlier logout is not replayed on mount.
       expect(await other.evaluate(key => !!localStorage.getItem(key), LOGOUT_KEY)).toBe(true);
       await other.reload();
-      await expect(emailField(other)).toHaveText(`Email: ${user.email}`);
+      await expect(emailField(other)).toHaveValue(user.email);
       await page.evaluate(key => localStorage.removeItem(key), LOGOUT_KEY);
       // Establishing a different remembered account clears/sets token keys but
       // must neither log this receiver out nor change its account identity.
       await login(page, await db.account(), true);
-      await expect(emailField(other)).toHaveText(`Email: ${user.email}`);
+      await expect(emailField(other)).toHaveValue(user.email);
       await other.getByRole('button', { name: 'Làm mới tài khoản' }).click();
-      await expect(emailField(other)).toHaveText(`Email: ${user.email}`);
+      await expect(emailField(other)).toHaveValue(user.email);
     });
   }
 

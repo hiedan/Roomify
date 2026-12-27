@@ -1,6 +1,8 @@
 require('dotenv').config({ path: require('node:path').resolve(__dirname, '../.env') });
 
 const parsedAiTimeout = Number(process.env.AI_TIMEOUT_MS);
+// Tests never touch the application project's files.
+const supabasePrefix = process.env.NODE_ENV === 'test' ? 'TEST_' : '';
 
 module.exports = {
   port: Number(process.env.PORT) || 3000,
@@ -13,6 +15,10 @@ module.exports = {
   smtpPassword: process.env.SMTP_PASSWORD || '',
   smtpFrom: process.env.SMTP_FROM || '',
   frontendUrl: process.env.FRONTEND_URL || '',
+  storage: {
+    projectRef: (process.env[`${supabasePrefix}SUPABASE_PROJECT_REF`] || '').trim(),
+    key: (process.env[`${supabasePrefix}SUPABASE_SERVICE_ROLE_KEY`] || '').trim(),
+  },
   ai: {
     apiKey: (process.env.AI_API_KEY || '').trim(),
     model: (process.env.AI_MODEL || 'gemini-2.0-flash').trim(),

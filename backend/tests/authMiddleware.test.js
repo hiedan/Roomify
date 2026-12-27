@@ -113,7 +113,7 @@ describe('requireAuth current user', () => {
     expect(sql).toMatch(/WHERE\s+id\s*=\s*\$1/i);
     expect(sql).not.toContain(ROW.id);
     expect(sql).not.toMatch(/password|\*/i);
-    expect(sql).toMatch(/SELECT\s+id,\s*full_name,\s*email,\s*phone,\s*role,\s*is_active,\s*session_version\s+FROM\s+users/i);
+    expect(sql).toMatch(/SELECT\s+id,\s*full_name,\s*email,\s*phone,\s*role,\s*is_active,\s*session_version,\s*avatar_url\s+FROM\s+users/i);
   });
 
   test('accepts the case-insensitive Bearer scheme', async () => {

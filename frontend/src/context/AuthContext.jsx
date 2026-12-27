@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { apiBlobRequest, apiRequest, currentUserRequest, loginRequest, logoutRequest, registerRequest } from '../api/authApi';
+import { apiBlobRequest, apiRequest, currentUserRequest, loginRequest, logoutRequest, profile, registerRequest } from '../api/authApi';
 
 const TOKEN_KEY = 'roomify-auth-token';
 const LEGACY_USER_KEY = 'roomify-auth-user';
@@ -165,9 +165,25 @@ export function AuthProvider({ children }) {
     }
   }, [endSession]);
 
-  const value = useMemo(() => ({ ...state, refresh, logout, request, requestBlob,
+  // Replaces the profile in place; refresh() would unmount the page that is saving.
+  const updateProfile = useCallback(async body => {
+    const version = generation.current;
+    const user = profile(await request('/auth/me', { method: 'PATCH', body }));
+    if (version === generation.current) setState(current => ({ ...current, user }));
+    return user;
+  }, [request]);
+
+  const uploadAvatar = useCallback(async file => {
+    const version = generation.current;
+    const body = new FormData();
+    body.append('avatar', file);
+    const user = profile(await request('/auth/me/avatar', { method: 'POST', body }));
+    if (version === generation.current) setState(current => ({ ...current, user }));
+  }, [request]);
+
+  const value = useMemo(() => ({ ...state, refresh, logout, request, requestBlob, updateProfile, uploadAvatar,
     login: payload => establish(payload), register: payload => establish(payload, true),
-  }), [state, refresh, logout, request, requestBlob, establish]);
+  }), [state, refresh, logout, request, requestBlob, updateProfile, uploadAvatar, establish]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

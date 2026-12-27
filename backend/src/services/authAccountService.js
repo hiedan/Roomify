@@ -34,6 +34,7 @@ function safeProfile(user) {
     isActive: user.is_active,
   };
   if (Object.hasOwn(user, 'phone')) profile.phone = user.phone;
+  if (user.avatar_url) profile.avatarUrl = user.avatar_url;
   return profile;
 }
 
@@ -85,7 +86,7 @@ async function registerAccount(input) {
 async function authenticateAccount(input) {
   const { email, password, rememberMe } = loginSchema.parse(input);
   const { rows } = await query(
-    'SELECT id, full_name, email, password_hash, phone, role, is_active, session_version FROM users WHERE email = $1',
+    'SELECT id, full_name, email, password_hash, phone, role, is_active, session_version, avatar_url FROM users WHERE email = $1',
     [email]
   );
   const user = rows[0];

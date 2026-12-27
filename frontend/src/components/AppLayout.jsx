@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Brand } from './AuthLayout';
@@ -8,7 +8,11 @@ export const roleNames = { tenant: 'Người thuê', landlord: 'Chủ trọ', ad
 
 export function Avatar({ user, large = false }) {
   const initials = user.fullName.trim().split(/\s+/).slice(-2).map(part => [...part][0]).join('').toLocaleUpperCase('vi');
-  return <span className={`avatar${large ? ' avatar--large' : ''}`} aria-hidden="true">{initials}</span>;
+  const [broken, setBroken] = useState(''); // A picture that fails to load falls back to initials.
+  const image = user.avatarUrl && user.avatarUrl !== broken;
+  return <span className={`avatar${large ? ' avatar--large' : ''}`} aria-hidden="true">
+    {image ? <img src={user.avatarUrl} alt="" onError={() => setBroken(user.avatarUrl)} /> : initials}
+  </span>;
 }
 
 export function AccountMenu() {

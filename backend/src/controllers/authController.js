@@ -1,5 +1,6 @@
 const accounts = require('../services/authAccountService');
 const profiles = require('../services/authProfileService');
+const avatars = require('../services/avatarService');
 const passwordResets = require('../services/passwordResetService');
 const { sendSuccess } = require('../utils/response');
 
@@ -34,6 +35,15 @@ async function updateProfile(req, res, next) {
   }
 }
 
+async function uploadAvatar(req, res, next) {
+  try {
+    const user = await avatars.uploadAvatar(req.user.id, req.file);
+    return sendSuccess(res, user);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function requestPasswordReset(req, res, next) {
   try {
     const result = await passwordResets.requestPasswordReset(req.body);
@@ -59,5 +69,5 @@ function logout(_req, res) {
 }
 
 module.exports = {
-  register, login, me, updateProfile, requestPasswordReset, resetPassword, logout,
+  register, login, me, updateProfile, uploadAvatar, requestPasswordReset, resetPassword, logout,
 };
