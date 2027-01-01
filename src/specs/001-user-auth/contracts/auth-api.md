@@ -39,6 +39,7 @@ do not reclassify database or JWT configuration failures as credential errors.
       "id": "123",
       "fullName": "Nguyễn Văn A",
       "email": "nguyen.a@gmail.com",
+      "phone": null,
       "role": "tenant",
       "isActive": true
     },
@@ -91,6 +92,7 @@ errors retain their central error-handler behavior.
       "id": "123",
       "fullName": "Nguyễn Văn A",
       "email": "user@gmail.com",
+      "phone": null,
       "role": "landlord",
       "isActive": true
     },
@@ -131,6 +133,7 @@ Authorization: Bearer <jwt>
     "id": "123",
     "fullName": "Nguyễn Văn A",
     "email": "nguyen.a@gmail.com",
+    "phone": null,
     "role": "tenant",
     "isActive": true
   }
@@ -140,6 +143,101 @@ Authorization: Bearer <jwt>
 **Error responses**
 - `UNAUTHORIZED` for missing/invalid token
 - `INACTIVE_ACCOUNT` for disabled accounts
+
+### PATCH /api/v1/auth/me
+
+**Purpose**: Update the current user's editable profile fields.
+
+**Request body**
+
+```json
+{
+  "fullName": "Nguyễn Văn A",
+  "phone": "0901 234 567"
+}
+```
+
+Only `fullName` and `phone` are accepted. Both are optional, but at least one
+must be supplied. Names are trimmed and must contain 2–100 characters. Phone
+numbers are optional, may be cleared with `null` or an empty string, and accept
+only digits, spaces, parentheses, hyphens, and an optional leading `+`, up to 20
+characters, with 7–15 digits. Email and role are read-only; unsupported fields
+are rejected.
+
+The response is the updated safe profile using the standard success envelope.
+The authenticated account ID comes from the validated Bearer token, not the
+request body.
+
+**Error responses**
+- `UNAUTHORIZED` for missing/invalid session or a deleted account
+- `INACTIVE_ACCOUNT` if the account becomes inactive before the update
+- `VALIDATION_ERROR` for invalid input or unsupported fields
+
+Avatar upload is not part of this backend change; it requires a separately
+configured image-storage service.
+
+### POST /api/v1/auth/forgot-password
+
+**Purpose**: Send a password reset link to a registered email address.
+
+**Request body**
+
+```json
+{ "email": "user@gmail.com" }
+```
+
+The backend creates a cryptographically random token, stores only its SHA-256
+hash, and sends a link to `/reset-password?token=...` through the configured
+SMTP server. The token expires after 15 minutes, can be used once, and requesting
+another link invalidates any prior unused token. Requests for an account are
+limited to one per minute.
+
+**Success response**
+
+```json
+{ "success": true, "data": { "emailSent": true } }
+```
+
+The raw token is never returned by the API or stored in the database. In keeping
+with UC-03, an unknown email returns `404 ACCOUNT_NOT_FOUND`; this reveals
+whether an account exists.
+
+**Error responses**
+- `VALIDATION_ERROR` for an invalid email or unsupported fields
+- `ACCOUNT_NOT_FOUND` when no account uses the email
+- `RESET_REQUEST_RATE_LIMITED` when another link was requested within one minute
+- `EMAIL_CONFIG_ERROR` when SMTP settings are missing or invalid
+- `EMAIL_DELIVERY_FAILED` when SMTP cannot deliver the message
+
+Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`,
+`SMTP_FROM`, and `FRONTEND_URL` in the backend environment. Do not commit SMTP
+credentials.
+
+### POST /api/v1/auth/reset-password
+
+**Purpose**: Set a new password using a valid reset token.
+
+**Request body**
+
+```json
+{
+  "token": "single-use-token-from-email",
+  "newPassword": "NewStrongPass!123"
+}
+```
+
+The password follows the existing authentication password policy. A successful
+reset updates the password hash and consumes all outstanding reset tokens for
+that account in one transaction; it does not issue a login session.
+
+**Success response**
+
+```json
+{ "success": true, "data": { "passwordReset": true } }
+```
+
+`INVALID_RESET_TOKEN` is returned for unknown, expired, or previously used
+tokens. Invalid passwords or unsupported fields return `VALIDATION_ERROR`.
 
 ### POST /api/v1/auth/logout
 
@@ -173,6 +271,29 @@ nor recalls requests already sent, and does not synchronize new logins/accounts.
 
 ## Admin endpoints
 
+### GET /api/v1/admin/users
+
+**Purpose**: List and search user accounts for UC-22.
+
+**Query parameters**
+
+| Parameter | Default | Accepted values |
+|---|---|---|
+| `search` | empty | Case-insensitive substring of name, email, or phone; max 100 characters |
+| `role` | `all` | `all`, `tenant`, `landlord`, `admin` |
+| `status` | `all` | `all`, `active`, `locked` |
+| `page` | `1` | Integer from 1 to 100000 |
+| `limit` | `10` | Integer from 1 to 100 |
+
+Only active administrators can access the endpoint. The standard success
+envelope contains `data.users`, global `data.summary` counts
+(`totalUsers`, `tenants`, `landlords`, `lockedAccounts`), and
+`data.pagination` (`page`, `limit`, `total`). User rows contain only ID, full
+name, email, phone, role, activity status, and registration timestamp; passwords
+and session metadata are never selected.
+
+Invalid or unsupported query parameters return `400 VALIDATION_ERROR`.
+
 ### PATCH /api/v1/admin/users/:id/role
 
 **Purpose**: Change a non-admin user's role.
@@ -204,18 +325,21 @@ PostgreSQL BIGINT range.
 
 ```json
 {
-  "isActive": false
+  "isActive": false,
+  "reason": "Repeated policy violations"
 }
 ```
 
 **Restrictions**
 - Only active admin users can call it.
 - Admin target accounts cannot be deactivated through this flow.
+- Locking requires a non-empty reason of at most 500 characters; unlocking does not accept a reason.
 
-The strict body accepts only `isActive`, and it must be a JSON boolean. Strings
-such as `"false"`, numbers, null, missing values and extra fields are
-`400 VALIDATION_ERROR`. Admin targets cannot be changed or submitted as no-ops
-through this endpoint, including re-enabling an admin already marked active.
+The strict body accepts a JSON boolean `isActive`. Strings such as `"false"`,
+numbers, null, missing values, unsupported fields, or a missing/invalid lock
+reason are `400 VALIDATION_ERROR`. Admin targets cannot be changed or submitted
+as no-ops through this endpoint, including re-enabling an admin already marked
+active.
 
 ### Shared admin response, errors, audit and concurrency
 
@@ -262,16 +386,17 @@ FR-022 takes precedence over T040's conditional wording: each actual change must
 record actor, target, action, old/new values and database timestamp. Denials,
 failed transactions and no-ops do not create successful-change audit records.
 
-Disabling an account blocks its next login and protected request using an old
-token. Re-enabling allows valid credentials and an existing unexpired token to
-work again. These endpoints do not issue/extend/revoke tokens and introduce no
-refresh/session table. Audit viewing and browser administration UI are outside
-this implementation scope.
+Locking increments the target user's `session_version` in the same transaction
+as the status update and audit. Every earlier token is rejected with
+`401 UNAUTHORIZED`, including after the account is later unlocked; the user
+must sign in again. Login while locked returns `403 INACTIVE_ACCOUNT`. Audit
+history browsing is outside this API contract; account management is implemented
+in the admin portal.
 
 ## Authorization contract
 
 The shared `requireAuth` middleware attaches only `id`, `fullName`, `email`,
-`role`, and `isActive` to `req.user`. Its `id` is an exact decimal **string** to
+`phone`, `role`, and `isActive` to `req.user`. Its `id` is an exact decimal **string** to
 preserve PostgreSQL BIGINT precision; endpoint profiles preserve that same type.
 Passwords, hashes, and tokens are excluded from user profiles.
 It accepts tokens only from `Authorization: Bearer <jwt>`; body, query, and cookie
@@ -342,4 +467,6 @@ are not restored from cached client objects. Pending verification hides account
 content; network/ordinary FORBIDDEN errors permit retry without deleting the token.
 Only UNAUTHORIZED/INACTIVE_ACCOUNT end the session. Local logout clears both stores
 and in-memory private state before its acknowledgement, and invalidates pending
-checks so late responses cannot restore it. Server-side JWT revocation is absent.
+checks so late responses cannot restore it. Account locking increments the
+database-backed `session_version`, so previously issued JWTs become invalid on
+protected requests; local logout itself does not revoke a copied JWT.

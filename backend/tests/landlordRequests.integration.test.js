@@ -8,7 +8,15 @@ const { createApp } = require('../src/app');
 
 const api = request(createApp());
 const ids = [];
-const form = { contactName: 'Synthetic Applicant', phone: '0901 234 567', message: 'Synthetic application' };
+const form = {
+  contactName: 'Synthetic Applicant',
+  citizenId: '012345678901',
+  phone: '0901 234 567',
+  permanentAddress: '123 Synthetic Street, Ho Chi Minh City',
+  message: 'Synthetic application',
+};
+const frontPhoto = Buffer.from([0xff, 0xd8, 0xff, 0x10]);
+const backPhoto = Buffer.from([0xff, 0xd8, 0xff, 0x20]);
 let hash;
 
 beforeAll(async () => {
@@ -37,8 +45,16 @@ function call(method, path, user, body) {
   if (user) req.set('Authorization', `Bearer ${user.token}`);
   return body === undefined ? req : req.send(body);
 }
+function upload(user, body = form, front = frontPhoto, back = backPhoto) {
+  const req = api.post('/api/v1/landlord-requests');
+  if (user) req.set('Authorization', `Bearer ${user.token}`);
+  Object.entries(body).forEach(([key, value]) => req.field(key, value));
+  if (front) req.attach('frontIdPhoto', front, { filename: 'front.jpg', contentType: 'image/jpeg' });
+  if (back) req.attach('backIdPhoto', back, { filename: 'back.jpg', contentType: 'image/jpeg' });
+  return req;
+}
 async function submit(user, body = form) {
-  const result = await call('post', '/landlord-requests', user, body);
+  const result = await upload(user, body);
   expect(result.status).toBe(201);
   return result.body.data.application;
 }
@@ -82,7 +98,7 @@ test.each([
 
 test('concurrent submissions serialize to exactly one pending application', async () => {
   const user = await account();
-  const results = await Promise.all([call('post', '/landlord-requests', user, form), call('post', '/landlord-requests', user, form)]);
+  const results = await Promise.all([upload(user), upload(user)]);
   expect(results.map(result => result.status).sort()).toEqual([201, 409]);
   expect(results.find(result => result.status === 409).body.error.code).toBe('REQUEST_PENDING');
   expect((await query('SELECT id FROM landlord_requests WHERE user_id = $1', [user.id])).rowCount).toBe(1);
@@ -120,13 +136,62 @@ test('admin list returns contact details only to admins and validates its filter
   const result = await call('get', '/admin/landlord-requests', admin);
   expect(result.status).toBe(200);
   const found = result.body.data.applications.find(row => row.id === application.id);
-  expect(found).toMatchObject({ ...application, applicant: { email: user.email, role: 'tenant', isActive: true } });
+  expect(found).toMatchObject({
+    id: application.id,
+    userId: application.userId,
+    contactName: application.contactName,
+    phone: application.phone,
+    message: application.message,
+    status: application.status,
+    rejectionReason: application.rejectionReason,
+    createdAt: application.createdAt,
+    reviewedAt: application.reviewedAt,
+    applicant: { email: user.email, role: 'tenant', isActive: true },
+  });
   expect(found).not.toHaveProperty('propertyAddress');
+  expect(found.citizenId).toBeNull();
+  expect(found.permanentAddress).toBeNull();
   expect((await call('get', '/landlord-requests/me', user)).body.data.application).not.toHaveProperty('propertyAddress');
   expect((await query('SELECT property_address FROM landlord_requests WHERE id = $1', [application.id])).rows[0].property_address).toBe('123 Legacy Street');
   expect(JSON.stringify(result.body)).not.toMatch(/password|hash|token/i);
   expect((await call('get', '/admin/landlord-requests?status=unknown', admin)).status).toBe(400);
   expect((await call('get', '/admin/landlord-requests?status=pending&userId=1', admin)).status).toBe(400);
+});
+
+test('identity documents are persisted and only available to admins through no-store endpoints', async () => {
+  const admin = await account('admin');
+  const user = await account();
+  const application = await submit(user);
+  const ownerStatus = await call('get', '/landlord-requests/me', user);
+  expect(ownerStatus.body.data.application.citizenId).toBe(form.citizenId);
+  expect(ownerStatus.body.data.application.permanentAddress).toBe(form.permanentAddress);
+  expect(ownerStatus.body.data.application).not.toHaveProperty('id_front_image');
+
+  const detailPath = `/admin/landlord-requests/${application.id}`;
+  const documentPath = `${detailPath}/documents/front`;
+  expect((await call('get', detailPath, user)).status).toBe(403);
+  expect((await call('get', documentPath, null)).status).toBe(401);
+  const detail = await call('get', detailPath, admin);
+  expect(detail.status).toBe(200);
+  expect(detail.body.data).toMatchObject({
+    application: { id: application.id, citizenId: form.citizenId, permanentAddress: form.permanentAddress },
+    documents: { front: true, back: true },
+  });
+  const image = await call('get', documentPath, admin);
+  expect(image.status).toBe(200);
+  expect(image.headers['content-type']).toMatch(/^image\/jpeg/);
+  expect(image.headers['cache-control']).toBe('private, no-store');
+  expect(image.headers['x-content-type-options']).toBe('nosniff');
+  expect(image.body).toEqual(frontPhoto);
+  expect((await call('get', `${detailPath}/documents/sideways`, admin)).status).toBe(400);
+});
+
+test('spoofed identity image content is rejected before insertion', async () => {
+  const user = await account();
+  const result = await upload(user, form, Buffer.from('not an image'), backPhoto);
+  expect(result.status).toBe(400);
+  expect(result.body.error.code).toBe('VALIDATION_ERROR');
+  expect((await call('get', '/landlord-requests/me', user)).body.data.application).toBeNull();
 });
 
 test('approval atomically saves the decision, promotes the account and writes one role audit', async () => {
@@ -173,6 +238,20 @@ test('inactive applicants cannot be approved', async () => {
   expect((await review(admin, application.id)).body.error.code).toBe('INACTIVE_ACCOUNT');
   expect((await state(user)).role).toBe('tenant');
   expect((await query('SELECT status FROM landlord_requests WHERE id = $1', [application.id])).rows[0].status).toBe('pending');
+});
+
+test('an administrator cannot approve a legacy request without both identity photos', async () => {
+  const admin = await account('admin');
+  const user = await account();
+  const { rows } = await query(
+    `INSERT INTO landlord_requests (user_id, contact_name, phone, property_address)
+     VALUES ($1, 'Legacy Applicant', '0901234567', 'Legacy address') RETURNING id`, [user.id]
+  );
+  const result = await review(admin, String(rows[0].id));
+  expect(result.status).toBe(409);
+  expect(result.body.error.code).toBe('IDENTITY_DOCUMENTS_REQUIRED');
+  expect((await state(user)).role).toBe('tenant');
+  expect((await query('SELECT status FROM landlord_requests WHERE id = $1', [rows[0].id])).rows[0].status).toBe('pending');
 });
 
 test.each([false, true])('a pending applicant promoted to admin cannot be approved but can be rejected without changing role (self-review: %s)', async self => {

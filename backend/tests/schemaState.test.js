@@ -25,6 +25,18 @@ test('migration contract inspection reuses every real migration without running 
   expect(actual[0].tables.listings.geom.type).toBe('geography(Point,4326)');
   expect(actual[1].tables.admin_action_audits.target_user_id.onDelete).toBe('RESTRICT');
   expect(actual[2].indexes.some(index => index.options.name === 'landlord_requests_one_pending_per_user')).toBe(true);
+  const identityDocuments = actual.find(contract => contract.name === '1700000010000_landlord_request_identity_documents');
+  expect(identityDocuments.columns.landlord_requests).toMatchObject({
+    citizen_id: { type: 'varchar(12)' },
+    permanent_address: { type: 'varchar(255)' },
+    id_front_image: { type: 'bytea' },
+    id_front_image_mime: { type: 'varchar(30)' },
+    id_back_image: { type: 'bytea' },
+    id_back_image_mime: { type: 'varchar(30)' },
+  });
+  const nearbySourceId = actual.find(contract => contract.name === '1700000011000_nearby_place_source_id');
+  expect(nearbySourceId.columns.nearby_places.source_place_id).toEqual({ type: 'varchar(255)' });
+  expect(nearbySourceId.sql.join('\n')).toContain('source_place_id = google_place_id');
   const searchMigration = actual.find(contract => contract.name === '1700000004000_search_room_types');
   expect(searchMigration.tables.room_types).toMatchObject({
     id: { type: 'serial', primaryKey: true },
@@ -258,6 +270,28 @@ test('BIGINT-to-float comparisons are not treated as harmless column casts', () 
   const fixture = checkFixture('admin_action_audits', 'admin_action_audits_distinct_users_check',
     'CHECK (actor_user_id::double precision <> target_user_id::double precision)');
   expect(() => assertSchemaHistory(fixture.state, fixture.contracts)).toThrow(/unsupported/);
+});
+
+test('nearby category-result migration persists empty searches with a constrained state', () => {
+  const migration = realContracts.find(contract => contract.name === '1700000008000_nearby_place_category_results');
+  expect(migration.tables.nearby_place_sync_results).toMatchObject({
+    listing_id: { type: 'bigint', notNull: true, references: 'listings', onDelete: 'CASCADE' },
+    category: { type: 'varchar(50)', notNull: true },
+    status: { type: 'varchar(20)', notNull: true },
+  });
+  expect(migration.constraints).toContainEqual(expect.objectContaining({
+    name: 'nearby_place_sync_results_category_check',
+    options: { check: "category IN ('education', 'bach_hoa_xanh')" },
+  }));
+  expect(migration.constraints).toContainEqual(expect.objectContaining({
+    name: 'nearby_place_sync_results_status_check',
+    options: { check: "status IN ('found', 'no_locations')" },
+  }));
+  const accountSecurity = realContracts.find(contract => contract.name === '1700000009000_admin_account_security');
+  expect(accountSecurity.columns.users.session_version).toMatchObject({
+    type: 'bigint', notNull: true, default: 0,
+  });
+  expect(accountSecurity.columns.admin_action_audits.reason).toEqual({ type: 'varchar(500)' });
 });
 
 test.each(['missing', 'not-validated', 'unknown-validation', 'wrong-type'])('rejects a %s CHECK with its table and constraint name', kind => {

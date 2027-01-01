@@ -48,7 +48,8 @@ test('loads the current safe contract profile, ignoring client identity and role
     .send({ role: 'admin', isActive: false, id: '2', token: 'client-token' });
   expect(res.status).toBe(200);
   expect(res.body).toEqual({ user: {
-    id: row.id, fullName: 'Current DB Name', email: row.email, role: 'tenant', isActive: true,
+    id: row.id, fullName: 'Current DB Name', email: row.email, phone: null,
+    role: 'tenant', isActive: true,
   } });
 });
 
@@ -62,18 +63,19 @@ test('applies role changes in both directions using the same signed token', asyn
   }
 });
 
-test('blocks a locked account on its next request and allows it after reactivation', async () => {
+test('invalidates the prior session on lock and requires a new session after reactivation', async () => {
   const { row, token } = await fixture();
   expect((await api.get('/protected').set('Authorization', `Bearer ${token}`)).status).toBe(200);
-  await query('UPDATE users SET is_active = false WHERE id = $1', [row.id]);
+  await query('UPDATE users SET is_active = false, session_version = session_version + 1 WHERE id = $1', [row.id]);
   const blocked = await api.post('/protected').set('Authorization', `Bearer ${token}`)
     .send({ isActive: true, role: 'admin' });
-  expect(blocked.status).toBe(403);
-  expect(blocked.body).toEqual({ success: false, error: {
-    code: 'INACTIVE_ACCOUNT', message: expect.any(String),
-  } });
+  expect(blocked.status).toBe(401);
+  expect(blocked.body.error.code).toBe('UNAUTHORIZED');
   await query('UPDATE users SET is_active = true WHERE id = $1', [row.id]);
-  expect((await api.get('/protected').set('Authorization', `Bearer ${token}`)).status).toBe(200);
+  expect((await api.get('/protected').set('Authorization', `Bearer ${token}`)).status).toBe(401);
+  const { rows } = await query('SELECT session_version FROM users WHERE id = $1', [row.id]);
+  const renewed = issueToken({ ...row, session_version: rows[0].session_version }).token;
+  expect((await api.get('/protected').set('Authorization', `Bearer ${renewed}`)).status).toBe(200);
 });
 
 test('rejects the existing token after its user is deleted', async () => {

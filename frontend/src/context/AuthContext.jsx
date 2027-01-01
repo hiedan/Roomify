@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { apiRequest, currentUserRequest, loginRequest, logoutRequest, registerRequest } from '../api/authApi';
+import { apiBlobRequest, apiRequest, currentUserRequest, loginRequest, logoutRequest, registerRequest } from '../api/authApi';
 
 const TOKEN_KEY = 'roomify-auth-token';
 const LEGACY_USER_KEY = 'roomify-auth-user';
@@ -156,9 +156,18 @@ export function AuthProvider({ children }) {
     }
   }, [endSession]);
 
-  const value = useMemo(() => ({ ...state, refresh, logout, request,
+  const requestBlob = useCallback(async (path, options = {}) => {
+    const version = generation.current;
+    try { return await apiBlobRequest(path, { ...options, token: token.current }); }
+    catch (error) {
+      if (version === generation.current && sessionEnded(error)) endSession(recoveryMessage(error));
+      throw error;
+    }
+  }, [endSession]);
+
+  const value = useMemo(() => ({ ...state, refresh, logout, request, requestBlob,
     login: payload => establish(payload), register: payload => establish(payload, true),
-  }), [state, refresh, logout, request, establish]);
+  }), [state, refresh, logout, request, requestBlob, establish]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

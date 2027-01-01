@@ -22,6 +22,7 @@ erDiagram
     AMENITIES ||--o{ LISTING_AMENITIES : "identifies"
     LISTINGS ||--o{ FAVORITES : "saved_by (cascades)"
     LISTINGS ||--o{ NEARBY_PLACES : "has_nearby (cascades)"
+    LISTINGS ||--o{ NEARBY_PLACE_SYNC_RESULTS : "tracks_nearby_categories (cascades)"
 
     USERS {
         bigint id PK
@@ -56,6 +57,8 @@ erDiagram
         varchar status "pending, approved, rejected, default pending"
         varchar reject_reason "max 500 chars, nullable"
         timestamptz reviewed_at
+        varchar nearby_sync_status "not_requested, pending_sync, synced"
+        timestamptz nearby_sync_updated_at
         timestamptz created_at
     }
 
@@ -83,7 +86,16 @@ erDiagram
         bigint listing_id FK "listings.id, ON DELETE CASCADE"
         varchar category
         varchar name
+        text address
         integer distance_m
+        timestamptz retrieved_at
+    }
+
+    NEARBY_PLACE_SYNC_RESULTS {
+        bigint listing_id PK,FK
+        varchar category PK "education, bach_hoa_xanh"
+        varchar status "found, no_locations"
+        timestamptz retrieved_at
     }
 
     FAVORITES {
@@ -117,7 +129,14 @@ Per `docs/coding-standards.md`, the relational PostgreSQL schema retains snake_c
 | `listings.room_type_id` | `roomTypeId` (in request) / `roomType` (in response) | `integer` / `object` | Room classification ID / object. |
 | `listings.status` | `status` | `'pending'\|'approved'\|'rejected'` | Moderation state. |
 | `listings.reject_reason`| `rejectReason` | `string` (nullable) | Feedback note from admin if rejected. |
+| `listings.nearby_sync_status` | `nearbySyncStatus` | `'not_requested'\|'pending_sync'\|'synced'` | Nearby Places API synchronization state. |
+| `listings.nearby_sync_updated_at` | `nearbySyncUpdatedAt` | `string` (nullable) | Last successful or attempted nearby sync time. |
 | `listings.created_at` | `createdAt` | `string` (ISO 8601) | Creation timestamp. |
+| `nearby_places.address` | `address` | `string` (nullable) | Address tags supplied by OpenStreetMap. |
+| `nearby_places.source_place_id` | `sourcePlaceId` | `string` (nullable for legacy rows) | OpenStreetMap object type and ID (for example, `node/12345`). |
+| `nearby_places.distance_m` | `distanceKm` | `number` | Stored distance in meters, exposed in kilometers by admin moderation. |
+| `nearby_places.retrieved_at` | `retrievedAt` | `string` (ISO 8601) | Time the nearby place record was persisted. |
+| `nearby_place_sync_results.status` | `nearbyCategoryStatuses[].status` | `'found'\|'no_locations'` | Persists successful category searches, including categories with no matches. |
 | `listing_images.url` | `url` (in `images`) / `imageUrls` (in request) | `string` (URL) / `array[string]` | Public photo URL(s). |
 | `listing_images.is_cover`| `isCover` / `coverImageUrl` | `boolean` / `string` (URL) | Primary thumbnail flag / URL. |
 | `listing_images.sort_order`| `sortOrder` | `integer` (0-9) | Photo sequence index. |
@@ -149,7 +168,7 @@ stateDiagram-v2
 
 ### Transition Invariants
 1. **Initial Creation**: Every newly inserted listing row is assigned `status = 'pending'`, `reject_reason = NULL`, `reviewed_by = NULL`, and `reviewed_at = NULL`.
-2. **Re-Moderation on Modification**: Any update (`PATCH`) that modifies substantive listing data unconditionally sets `status = 'pending'`, `reject_reason = NULL`, `reviewed_by = NULL`, and `reviewed_at = NULL`.
+2. **Re-Moderation on Modification**: Any update (`PATCH`) that modifies substantive listing data unconditionally sets `status = 'pending'`, `reject_reason = NULL`, `reviewed_by = NULL`, and `reviewed_at = NULL`. It also clears nearby place records and resets nearby sync state because the coordinates may have changed.
 3. **No-op Modification**: If an update payload is identical to current stored values, existing status and rejection reason are retained.
 4. **Deletion Cascade**: Physical deletion of a listing cascades to `listing_images`, `listing_amenities`, `nearby_places`, and `favorites`.
 

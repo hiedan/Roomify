@@ -15,6 +15,7 @@ const ROW = {
   email: 'middleware-unit@gmail.com',
   role: 'tenant',
   is_active: true,
+  session_version: '0',
 };
 
 function tokenFor(id = ROW.id, role = 'tenant') {
@@ -102,7 +103,8 @@ describe('requireAuth current user', () => {
     });
     expect(next).toHaveBeenCalledWith();
     expect(req.user).toEqual({
-      id: ROW.id, fullName: ROW.full_name, email: ROW.email, role: 'tenant', isActive: true,
+      id: ROW.id, fullName: ROW.full_name, email: ROW.email, phone: 'private-phone',
+      role: 'tenant', isActive: true,
     });
     expect(db.query).toHaveBeenCalledTimes(1);
     const [sql, params] = db.query.mock.calls[0];
@@ -111,7 +113,7 @@ describe('requireAuth current user', () => {
     expect(sql).toMatch(/WHERE\s+id\s*=\s*\$1/i);
     expect(sql).not.toContain(ROW.id);
     expect(sql).not.toMatch(/password|\*/i);
-    expect(sql).toMatch(/SELECT\s+id,\s*full_name,\s*email,\s*role,\s*is_active\s+FROM\s+users/i);
+    expect(sql).toMatch(/SELECT\s+id,\s*full_name,\s*email,\s*phone,\s*role,\s*is_active,\s*session_version\s+FROM\s+users/i);
   });
 
   test('accepts the case-insensitive Bearer scheme', async () => {
@@ -131,6 +133,13 @@ describe('requireAuth current user', () => {
     expect(result.error).toBeInstanceOf(AppError);
     expect(result.error).toMatchObject({ status: 403, code: 'INACTIVE_ACCOUNT' });
     expect(result.req.user).toBeUndefined();
+  });
+
+  test('rejects a previously issued token after session version changes', async () => {
+    db.query.mockResolvedValue({ rows: [{ ...ROW, session_version: '1' }] });
+    const result = await invoke(`Bearer ${tokenFor()}`);
+    expectUnauthorized(result);
+    expect(db.query).toHaveBeenCalledTimes(1);
   });
 
   test('uses the new DB role on the next request with the same token', async () => {

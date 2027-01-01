@@ -26,13 +26,15 @@ const registrationSchema = loginSchema.extend({
 });
 
 function safeProfile(user) {
-  return {
+  const profile = {
     id: String(user.id),
     fullName: user.full_name,
     email: user.email,
     role: user.role,
     isActive: user.is_active,
   };
+  if (Object.hasOwn(user, 'phone')) profile.phone = user.phone;
+  return profile;
 }
 
 async function insertTenant(client, fullName, email, passwordHash) {
@@ -40,7 +42,7 @@ async function insertTenant(client, fullName, email, passwordHash) {
     const { rows } = await client.query(
       `INSERT INTO users (full_name, email, password_hash, role, is_active)
        VALUES ($1, $2, $3, 'tenant', true)
-       RETURNING id, full_name, email, role, is_active`,
+       RETURNING id, full_name, email, phone, role, is_active`,
       [fullName, email, passwordHash]
     );
     return rows[0];
@@ -83,7 +85,7 @@ async function registerAccount(input) {
 async function authenticateAccount(input) {
   const { email, password, rememberMe } = loginSchema.parse(input);
   const { rows } = await query(
-    'SELECT id, full_name, email, password_hash, role, is_active FROM users WHERE email = $1',
+    'SELECT id, full_name, email, password_hash, phone, role, is_active, session_version FROM users WHERE email = $1',
     [email]
   );
   const user = rows[0];

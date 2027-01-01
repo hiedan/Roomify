@@ -14,7 +14,7 @@ async function requireAuth(req, _res, next) {
       throw new AppError(401, 'UNAUTHORIZED', 'A Bearer session token is required');
     }
 
-    const { sub } = authService.verifyToken(match[1]);
+    const { sub, sessionVersion } = authService.verifyToken(match[1]);
     // verifyToken guarantees a positive decimal string. Compare without Number
     // rounding or letting PostgreSQL reject an out-of-range BIGINT as a 500.
     if (sub.length > MAX_USER_ID.length ||
@@ -23,12 +23,15 @@ async function requireAuth(req, _res, next) {
     }
 
     const { rows } = await query(
-      'SELECT id, full_name, email, role, is_active FROM users WHERE id = $1',
+      'SELECT id, full_name, email, phone, role, is_active, session_version FROM users WHERE id = $1',
       [sub]
     );
     const user = rows[0];
     if (!user) {
       throw new AppError(401, 'UNAUTHORIZED', 'Session account no longer exists');
+    }
+    if (String(user.session_version ?? '0') !== sessionVersion) {
+      throw new AppError(401, 'UNAUTHORIZED', 'Session has been revoked');
     }
     if (!user.is_active) {
       throw new AppError(403, 'INACTIVE_ACCOUNT', 'Account is inactive');
@@ -38,6 +41,7 @@ async function requireAuth(req, _res, next) {
       id: String(user.id),
       fullName: user.full_name,
       email: user.email,
+      phone: user.phone ?? null,
       role: user.role,
       isActive: user.is_active,
     };

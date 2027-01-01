@@ -1,4 +1,6 @@
-jest.mock('../src/services/adminService', () => ({ findAccount: jest.fn(), changeRole: jest.fn(), changeStatus: jest.fn() }));
+jest.mock('../src/services/adminService', () => ({
+  listAccounts: jest.fn(), findAccount: jest.fn(), changeRole: jest.fn(), changeStatus: jest.fn(),
+}));
 
 const service = require('../src/services/adminService');
 const controller = require('../src/controllers/adminController');
@@ -13,6 +15,18 @@ test('lookup forwards only the search query and returns the service profile', as
   const next = jest.fn();
   await controller.lookup({ query: input }, res, next);
   expect(service.findAccount).toHaveBeenCalledWith(input);
+  expect(res.json).toHaveBeenCalledWith({ success: true, data: result });
+  expect(next).not.toHaveBeenCalled();
+});
+
+test('listUsers forwards filter query and returns the paginated account result', async () => {
+  const input = { role: 'tenant', page: '2' };
+  const result = { users: [], summary: { totalUsers: 0 }, pagination: { page: 2, limit: 10, total: 0 } };
+  service.listAccounts.mockResolvedValueOnce(result);
+  const res = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() };
+  const next = jest.fn();
+  await controller.listUsers({ query: input }, res, next);
+  expect(service.listAccounts).toHaveBeenCalledWith(input);
   expect(res.json).toHaveBeenCalledWith({ success: true, data: result });
   expect(next).not.toHaveBeenCalled();
 });

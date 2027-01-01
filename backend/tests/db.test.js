@@ -2,7 +2,7 @@ const { query } = require('../src/db');
 const { resetDb } = require('./helpers');
 const { hashPassword } = require('../src/services/authService');
 
-test('migrations create all 8 application tables and PostGIS', async () => {
+test('migrations create all 9 application tables and PostGIS', async () => {
   const { rows } = await query(
     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'"
   );
@@ -16,6 +16,7 @@ test('migrations create all 8 application tables and PostGIS', async () => {
     'nearby_places',
     'favorites',
     'admin_action_audits',
+    'password_reset_tokens',
   ]) {
     expect(names).toContain(t);
   }

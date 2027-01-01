@@ -503,6 +503,8 @@ async function updateOwnedListing(actorId, listingId, input) {
     updateSets.push('reject_reason = NULL');
     updateSets.push('reviewed_by = NULL');
     updateSets.push('reviewed_at = NULL');
+    updateSets.push("nearby_sync_status = 'not_requested'");
+    updateSets.push('nearby_sync_updated_at = NULL');
 
     updateVals.push(listingId, actorId);
     const updateSql = `
@@ -512,6 +514,8 @@ async function updateOwnedListing(actorId, listingId, input) {
       RETURNING id
     `;
     await client.query(updateSql, updateVals);
+    await client.query('DELETE FROM nearby_places WHERE listing_id = $1', [listingId]);
+    await client.query('DELETE FROM nearby_place_sync_results WHERE listing_id = $1', [listingId]);
 
     // Update images if provided
     if (data.imageUrls !== undefined) {

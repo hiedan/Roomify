@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const db = require('./testDatabase.cjs');
 const jwt = require('../../backend/node_modules/jsonwebtoken');
 const KEY = 'roomify-auth-token';
+const testIdentityPhoto = Buffer.from([0xff, 0xd8, 0xff, 0x10]);
 
 function emailField(page) {
   return page.locator('.user-card p').filter({ has: page.getByText('Email:', { exact: true }) });
@@ -326,8 +327,12 @@ test('role portals stay protected and the landlord layout fits narrow and wide v
 test('admin confirmation can be cancelled and locks/reopens only the real chosen test account', async ({ page }) => {
   const admin = await db.account();
   const target = await db.account();
-  await db.query(`INSERT INTO landlord_requests (user_id, contact_name, phone, property_address)
-    VALUES ($1, 'Synthetic Admin Target', '0901234567', 'Synthetic property address')`, [target.id]);
+  await db.query(`INSERT INTO landlord_requests
+    (user_id, contact_name, phone, property_address, citizen_id, permanent_address,
+     id_front_image, id_front_image_mime, id_back_image, id_back_image_mime)
+    VALUES ($1, 'Synthetic Admin Target', '0901234567', 'Synthetic property address',
+      '012345678901', '123 Synthetic Street', $2, 'image/jpeg', $2, 'image/jpeg')`,
+  [target.id, testIdentityPhoto]);
   await db.query("UPDATE users SET role = 'admin' WHERE id = $1", [admin.id]);
   await login(page, admin);
   await page.goto('/admin');
@@ -370,8 +375,12 @@ test('admin confirmation can be cancelled and locks/reopens only the real chosen
 test('admin reports partial success when one of the separate update operations fails', async ({ page }) => {
   const admin = await db.account();
   const target = await db.account();
-  await db.query(`INSERT INTO landlord_requests (user_id, contact_name, phone, property_address)
-    VALUES ($1, 'Synthetic Admin Target', '0901234567', 'Synthetic property address')`, [target.id]);
+  await db.query(`INSERT INTO landlord_requests
+    (user_id, contact_name, phone, property_address, citizen_id, permanent_address,
+     id_front_image, id_front_image_mime, id_back_image, id_back_image_mime)
+    VALUES ($1, 'Synthetic Admin Target', '0901234567', 'Synthetic property address',
+      '012345678901', '123 Synthetic Street', $2, 'image/jpeg', $2, 'image/jpeg')`,
+  [target.id, testIdentityPhoto]);
   await db.query("UPDATE users SET role = 'admin' WHERE id = $1", [admin.id]);
   await login(page, admin);
   await page.goto('/admin');
@@ -486,18 +495,33 @@ test('keyboard login and account actions fit 320px and 1280px viewports', async 
 });
 
 test.describe('landlord access applications', () => {
+  async function uploadPhotos(page) {
+    const image = Buffer.from([0xff, 0xd8, 0xff, 0x10]);
+    await page.getByLabel('Ảnh CCCD mặt trước', { exact: true }).setInputFiles({
+      name: 'front.jpg', mimeType: 'image/jpeg', buffer: image,
+    });
+    await page.getByLabel('Ảnh CCCD mặt sau', { exact: true }).setInputFiles({
+      name: 'back.jpg', mimeType: 'image/jpeg', buffer: image,
+    });
+  }
   async function applicationForm(page, contactName) {
     await page.getByRole('link', { name: 'Trở thành chủ trọ', exact: true }).click();
     await expect(page.getByRole('main', { name: 'Đăng ký trở thành chủ trọ' })).toBeVisible();
     await page.getByLabel('Họ và tên liên hệ', { exact: true }).fill(contactName);
+    await page.getByLabel('Số CCCD', { exact: true }).fill('012345678901');
     await page.getByLabel('Số điện thoại liên hệ', { exact: true }).fill('0901 234 567');
-    await expect(page.getByLabel('Địa chỉ phòng dự kiến cho thuê', { exact: true })).toHaveCount(0);
+    await page.getByLabel('Địa chỉ thường trú', { exact: true }).fill('123 Synthetic Street, Ho Chi Minh City');
     await page.getByLabel(/Thông tin bổ sung/).fill('Thông tin tổng hợp dùng riêng cho kiểm thử.');
+    await uploadPhotos(page);
   }
   async function submitApplication(page) {
     const submitted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/v1/landlord-requests'));
     await page.getByRole('button', { name: 'Gửi yêu cầu xét duyệt', exact: true }).click();
-    expect((await submitted).postDataJSON()).not.toHaveProperty('propertyAddress');
+    const body = (await submitted).postDataBuffer().toString('latin1');
+    expect(body).toContain('name="citizenId"');
+    expect(body).toContain('name="frontIdPhoto"');
+    expect(body).toContain('name="backIdPhoto"');
+    expect(body).not.toContain('propertyAddress');
     await expect(page.getByRole('region', { name: 'Yêu cầu đang chờ duyệt' })).toBeVisible();
   }
   async function adminSession(browser) {
@@ -530,7 +554,11 @@ test.describe('landlord access applications', () => {
     try {
       const row = admin.page.getByRole('article', { name: `Yêu cầu của ${name}`, exact: true });
       await expect(row.getByText('Địa chỉ phòng', { exact: true })).toHaveCount(0);
-      await row.getByRole('button', { name: 'Duyệt cấp quyền', exact: true }).click();
+      await row.getByRole('button', { name: /Xem hồ sơ/ }).click();
+      const details = admin.page.getByRole('dialog');
+      await expect(details.getByText('123 Synthetic Street, Ho Chi Minh City', { exact: true })).toBeVisible();
+      await expect(details.getByRole('img', { name: 'CCCD mặt trước' })).toBeVisible();
+      await details.getByRole('button', { name: 'Duyệt cấp quyền', exact: true }).click();
       await expect(admin.page.getByRole('dialog').getByText('Địa chỉ phòng', { exact: true })).toHaveCount(0);
       await admin.page.getByRole('dialog').getByRole('button', { name: 'Xác nhận cấp quyền' }).click();
       await expect(admin.page.getByRole('dialog')).toHaveCount(0);
@@ -554,7 +582,8 @@ test.describe('landlord access applications', () => {
     const admin = await adminSession(browser);
     try {
       const row = admin.page.getByRole('article', { name: `Yêu cầu của ${name}`, exact: true });
-      await row.getByRole('button', { name: 'Từ chối', exact: true }).click();
+      await row.getByRole('button', { name: /Xem hồ sơ/ }).click();
+      await admin.page.getByRole('dialog').getByRole('button', { name: 'Từ chối', exact: true }).click();
       await admin.page.getByLabel('Lý do từ chối', { exact: true }).fill('Vui lòng cập nhật thông tin liên hệ.');
       await admin.page.getByRole('dialog').getByRole('button', { name: 'Xác nhận từ chối' }).click();
       await expect(admin.page.getByRole('dialog')).toHaveCount(0);
@@ -563,6 +592,7 @@ test.describe('landlord access applications', () => {
       expect((await db.query('SELECT role FROM users WHERE id = $1', [user.id])).rows[0].role).toBe('tenant');
       await expect(page.getByLabel('Họ và tên liên hệ', { exact: true })).toHaveValue(name);
       await page.getByLabel('Số điện thoại liên hệ', { exact: true }).fill('0909 876 543');
+      await uploadPhotos(page);
       await submitApplication(page);
       const result = await db.query('SELECT status FROM landlord_requests WHERE user_id = $1 ORDER BY id', [user.id]);
       expect(result.rows.map(row => row.status)).toEqual(['rejected', 'pending']);
@@ -582,8 +612,10 @@ test.describe('landlord access applications', () => {
     try {
       const row = admin.page.getByRole('article', { name: `Yêu cầu của ${name}`, exact: true });
       await expect(row).toContainText('Tài khoản này hiện là Quản trị viên.');
-      await expect(row.getByRole('button', { name: 'Duyệt cấp quyền', exact: true })).toBeDisabled();
-      await row.getByRole('button', { name: 'Từ chối', exact: true }).click();
+      await row.getByRole('button', { name: /Xem hồ sơ/ }).click();
+      const details = admin.page.getByRole('dialog');
+      await expect(details.getByRole('button', { name: 'Duyệt cấp quyền', exact: true })).toBeDisabled();
+      await details.getByRole('button', { name: 'Từ chối', exact: true }).click();
       await admin.page.getByLabel('Lý do từ chối', { exact: true }).fill('Tài khoản đã có quyền quản trị viên.');
       await admin.page.getByRole('button', { name: 'Xác nhận từ chối', exact: true }).click();
       await expect(admin.page.getByRole('dialog')).toHaveCount(0);
@@ -602,7 +634,8 @@ test.describe('landlord access applications', () => {
     const admin = await adminSession(browser);
     try {
       const row = admin.page.getByRole('article', { name: `Yêu cầu của ${name}`, exact: true });
-      await row.getByRole('button', { name: 'Duyệt cấp quyền', exact: true }).click();
+      await row.getByRole('button', { name: /Xem hồ sơ/ }).click();
+      await admin.page.getByRole('dialog').getByRole('button', { name: 'Duyệt cấp quyền', exact: true }).click();
       await db.query("UPDATE users SET role = 'admin' WHERE id = $1", [user.id]);
       const dialog = admin.page.getByRole('dialog');
       await dialog.getByRole('button', { name: 'Xác nhận cấp quyền', exact: true }).click();

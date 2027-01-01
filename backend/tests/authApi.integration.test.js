@@ -81,7 +81,7 @@ test('register creates one active tenant, hashes the exact password and establis
   expect(Object.keys(res.body).sort()).toEqual(['data', 'success']);
   expect(Object.keys(res.body.data).sort()).toEqual(['expiresIn', 'token', 'user']);
   expect(res.body.data.user).toEqual({
-    id: rows[0].id, fullName: 'Foundation User', email, role: 'tenant', isActive: true,
+    id: rows[0].id, fullName: 'Foundation User', email, phone: null, role: 'tenant', isActive: true,
   });
   expect(res.body.data.expiresIn).toBe(3600);
   const claims = auth.verifyToken(res.body.data.token);
@@ -137,7 +137,7 @@ test.each(['tenant', 'landlord', 'admin'])('login returns the safe current %s ac
   expect(Object.keys(res.body).sort()).toEqual(['data', 'success']);
   expect(Object.keys(res.body.data).sort()).toEqual(['expiresIn', 'token', 'user']);
   expect(res.body.data.user).toEqual({
-    id: user.id, fullName: user.full_name, email: user.email, role, isActive: true,
+    id: user.id, fullName: user.full_name, email: user.email, phone: null, role, isActive: true,
   });
   expect(res.body.data.expiresIn).toBe(3600);
   expect(auth.verifyToken(res.body.data.token).sub).toBe(user.id);
@@ -199,7 +199,8 @@ test('me reloads current name, role and status and rejects a deleted account', a
   const me = await api.get('/api/v1/auth/me?role=admin').set('Authorization', `Bearer ${token}`);
   expect(me.status).toBe(200);
   expect(me.body.data).toEqual({
-    id: user.id, fullName: 'Updated DB Name', email: user.email, role: 'landlord', isActive: true,
+    id: user.id, fullName: 'Updated DB Name', email: user.email, phone: null,
+    role: 'landlord', isActive: true,
   });
   await query('UPDATE users SET is_active = false WHERE id = $1', [user.id]);
   expectError(await api.get('/api/v1/auth/me').set('Authorization', `Bearer ${token}`), 403, 'INACTIVE_ACCOUNT');
@@ -391,7 +392,8 @@ describe('US2 login acceptance gaps', () => {
       const res = await api.post('/api/v1/auth/login').send({ email: user.email, password: PASSWORD });
       expect(res.status).toBe(200);
       expect(res.body.data.user).toEqual({
-        id: '9223372036854775807', fullName: user.full_name, email: user.email, role, isActive: true,
+        id: '9223372036854775807', fullName: user.full_name, email: user.email,
+        phone: null, role, isActive: true,
       });
       expect(auth.verifyToken(res.body.data.token)).toMatchObject({ sub: '9223372036854775807', role });
     }
@@ -485,7 +487,7 @@ describe('US3/US4 real auth endpoints', () => {
     expect(restored.status).toBe(200);
     expect(restored.body).toEqual({ success: true, data: {
       id: '9223372036854775807', fullName: 'Current Restored Name', email: user.email,
-      role: 'landlord', isActive: true,
+      phone: null, role: 'landlord', isActive: true,
     } });
     await query('UPDATE users SET is_active = false WHERE id = $1', [user.id]);
     expectError(await api.get('/api/v1/auth/me?isActive=true').set('Authorization', `Bearer ${token}`), 403, 'INACTIVE_ACCOUNT');

@@ -40,7 +40,10 @@ export function AccountMenu() {
           <Link to="/landlord/listings/create"><Icon name="home" />Đăng tin mới</Link>
         </>}
         {user.role === 'tenant' && <Link to="/become-landlord"><Icon name="building" />Trở thành chủ trọ</Link>}
-        {user.role === 'admin' && <Link to="/admin"><Icon name="users" />Quản lý người dùng</Link>}
+        {user.role === 'admin' && <>
+          <Link to="/admin/moderation"><Icon name="grid" />Duyệt tin đăng</Link>
+          <Link to="/admin"><Icon name="users" />Quản lý người dùng</Link>
+        </>}
         <button type="button" disabled title="Cài đặt chưa khả dụng"><Icon name="settings" />Cài đặt</button>
       </nav>
       <button type="button" className="dropdown-logout" onClick={logout}><Icon name="logout" />Đăng xuất</button>
@@ -74,7 +77,7 @@ export function PortalLayout({ kind, sectionTitle, children }) {
       <nav className="sidebar-nav" aria-label="Điều hướng không gian">
         <NavLink to="/dashboard"><Icon name="grid" />Trang chủ</NavLink>
         {admin
-          ? <button type="button" disabled title="Duyệt tin chưa khả dụng"><Icon name="grid" />Duyệt tin đăng</button>
+          ? <NavLink to="/admin/moderation"><Icon name="grid" />Duyệt tin đăng</NavLink>
           : <NavLink to="/landlord/listings/create"><Icon name="home" />Đăng tin mới</NavLink>}
         <NavLink to={admin ? '/admin' : '/landlord'} end={!admin}><Icon name={admin ? 'users' : 'building'} />{admin ? 'Quản lý người dùng' : 'Quản lý phòng'}</NavLink>
         {!admin && <NavLink to="/landlord/listings" end><Icon name="grid" />Tin của tôi</NavLink>}

@@ -9,16 +9,17 @@ export class ApiError extends Error {
 }
 
 export async function apiRequest(path, { method = 'GET', body, token, signal } = {}) {
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData;
   let response;
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
       method,
       cache: 'no-store',
       headers: {
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined || isFormData ? {} : { 'Content-Type': 'application/json' }),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { body: isFormData ? body : JSON.stringify(body) }),
       signal,
     });
   } catch (error) {
@@ -34,6 +35,30 @@ export async function apiRequest(path, { method = 'GET', body, token, signal } =
     throw new ApiError('INVALID_RESPONSE', 'The server returned an invalid response.', response.status);
   }
   return envelope.data;
+}
+
+export async function apiBlobRequest(path, { token, signal } = {}) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
+    });
+  } catch (error) {
+    if (error.name === 'AbortError') throw error;
+    throw new ApiError('NETWORK_ERROR', 'Cannot reach the server. Please retry.');
+  }
+  if (!response.ok) {
+    const envelope = await response.json().catch(() => null);
+    throw new ApiError(envelope?.error?.code || 'SERVER_ERROR',
+      envelope?.error?.message || 'The server could not complete this request.', response.status);
+  }
+  const contentType = response.headers.get('Content-Type')?.split(';', 1)[0];
+  if (!['image/jpeg', 'image/png'].includes(contentType)) {
+    throw new ApiError('INVALID_RESPONSE', 'The server returned an invalid document.', response.status);
+  }
+  return response.blob();
 }
 
 function profile(data) {
